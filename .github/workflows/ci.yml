@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  secret-check:
+    name: Secret & Personal Data Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fail if include/secrets.h is tracked
+        run: |
+          if git ls-files --error-unmatch include/secrets.h 2>/dev/null; then
+            echo "ERROR: include/secrets.h must NEVER be committed to Git!"
+            exit 1
+          fi
+
+      - name: Scan tracked files for secrets and personal data
+        run: |
+          python3 - <<'PY'
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          errors = []
+
+          ALLOWED_PHONE_DIGITS = {"500000000", "501234567", "401234567"}
+
+          patterns = [
+              ("JWT / HA Bearer token", re.compile(r"eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}")),
+              ("Private key block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+              ("Personal Google Drive/Docs link", re.compile(r"(?:docs|drive)\.google\.com/(?:document|file|spreadsheets)/d/[A-Za-z0-9_-]{15,}")),
+              ("Local user home path", re.compile(r"(?:[A-Za-z]:\\Users\\|/Users/|/home/)[A-Za-z0-9._-]+")),
+              ("Private LAN IPv4 address", re.compile(r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})\b")),
+          ]
+
+          url_port_re = re.compile(r"https?://([A-Za-z0-9.-]+):(\d{2,5})\b")
+          phone_re = re.compile(r"(?:\+358|00358|0)[\s-]*(?:4\d|50)[\s-]*\d{3}[\s-]*\d{3,4}\b")
+
+          for rel in tracked:
+              if rel == ".github/workflows/ci.yml":
+                  continue
+              p = Path(rel)
+              if not p.is_file():
+                  continue
+              try:
+                  text = p.read_text(encoding="utf-8", errors="ignore")
+              except OSError:
+                  continue
+
+              for lineno, line in enumerate(text.splitlines(), 1):
+                  for label, rx in patterns:
+                      if rx.search(line):
+                          errors.append(f"{rel}:{lineno}: {label} detected")
+
+                  for m in url_port_re.finditer(line):
+                      host = m.group(1).lower()
+                      if host not in {"localhost", "127.0.0.1"} and not host.endswith(".example") and host != "example.com":
+                          errors.append(f"{rel}:{lineno}: Hardcoded URL with port ({host}:{m.group(2)})")
+
+                  for m in phone_re.finditer(line):
+                      digits = re.sub(r"\D", "", m.group(0))
+                      if len(digits) >= 9 and digits[-9:] not in ALLOWED_PHONE_DIGITS:
+                          errors.append(f"{rel}:{lineno}: Non-placeholder phone number detected")
+
+          # Verify template files still contain only empty/placeholder secrets
+          ex = Path("include/secrets.h.example")
+          if ex.is_file():
+              ex_text = ex.read_text(encoding="utf-8")
+              for key in ("WIFI_SSID", "WIFI_PASS", "HA_ENDPOINT_URL", "HA_BEARER_TOKEN", "HA_WEBHOOK_ID"):
+                  if not re.search(rf'constexpr\s+const\s+char\*\s+{key}\s*=\s*"";', ex_text):
+                      errors.append(f"include/secrets.h.example: {key} must be empty \"\" in template")
+
+          ha = Path("home_assistant/hehkubus_package.yaml")
+          if ha.is_file():
+              ha_text = ha.read_text(encoding="utf-8")
+              if 'webhook_id: "hehkubus_REPLACE_WITH_SECRET_ID"' not in ha_text:
+                  errors.append("home_assistant/hehkubus_package.yaml: webhook_id must use placeholder hehkubus_REPLACE_WITH_SECRET_ID")
+
+          if errors:
+              print("SECRET CHECK FAILED:")
+              for e in errors:
+                  print(" -", e)
+              sys.exit(1)
+
+          print(f"Secret & personal-data check passed ({len(tracked)} tracked files scanned).")
+          PY
+
+  build-and-test:
+    name: Build & Unit Tests
+    needs: secret-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+          key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Run native unit tests
+        run: pio test -e native
+
+      - name: Build ESP32-C3 firmware
+        run: pio run -e esp32-c3
