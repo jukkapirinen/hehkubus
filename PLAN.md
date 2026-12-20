@@ -31,9 +31,21 @@ Remote control and telemetry for a factory-installed **Webasto Thermo Top V (`St
 
 ---
 
-## 3. Cabin Mounting & Wiring Route
+## 3. Cabin Mounting, Enclosure & Wiring Route
 
-Mounting inside the cabin behind the glovebox protects the electronics from engine-bay condensation/road salt and improves Wi-Fi/GSM reception.
+Mounting inside the cabin **above the radio** (in the upper dash storage container) protects the electronics from engine-bay condensation/road salt, puts constant `+12V` (`Terminal 30`) directly below at the Quadlock harness, and gives much better Wi-Fi/2G signal than low behind the glovebox.
+
+### 3D-Printed Enclosure Design (Vibration-Proof for Perfboard Assembly)
+
+- **Filament:** **PETG** (or **ABS/ASA**) — do **not** use PLA (softens at ~55–60 °C inside a summer car dashboard).
+- **2-Bay Tray + Screw-Down Lid (forgiving of overhangs & JST pigtails):**
+  - **Main Bay:** Fits the `30 × 70 mm` perfboard + overhanging `BK-808 v2` and bucks, resting on **5 mm bottom standoff rails** so underside solder joints sit clear of the floor, anchored via `BK-808 v2` corner M3 holes and/or floor zip-tie slots.
+  - **Side Bay (`LINTTL3`):** Dedicated pocket with zip-tie slots holding `LINTTL3` flat with its screw terminals accessible.
+  - **Rattle-Free Foam Clamping:** Stick 3–5 mm closed-cell EVA foam strips inside the lid; fastening the lid with **4× M3 screws** (with captive hex-nut traps) gently clamps the uneven assembly with zero vibration rattle.
+- **Strain Relief & Serviceability:**
+  - Single side **cable exit with a zip-tie strain-relief bar** for `+12V`, `GND`, W-Bus, and the u.FL Wi-Fi/GSM coax leads (prevents any tug on JST or u.FL connectors).
+  - Optional USB-C access cutout (until Phase 4 OTA is in place) + small viewing hole for the `GPIO 8` blue heating LED.
+  - Tape the external Wi-Fi and GSM antennas away from the radio's metal cage; secure the box inside the above-radio container with **3M VHB tape** or **heavy-duty Velcro** for easy removal.
 
 ### W-Bus Wire Routing (Passenger Side — Webasto Side)
 
