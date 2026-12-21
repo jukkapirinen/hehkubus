@@ -40,7 +40,7 @@ floor_t = 2.6;         // 100% solid flat bottom (no under-floor cutouts!)
 lid_t = 2.6;
 corner_r = 5.0;        // Smooth injection-molded look
 bevel = 1.0;           // Subtle 45-deg top/bottom edge chamfer
-fit_tol = 0.25;
+fit_tol = 0.35;        // Generous PETG FDM play (0.35 mm per side -> lid drops on cleanly)
 
 // Bay 1: LILYGO T-A7670E/G (PCB 110.54 x 33.07 mm, M2 holes 105.56 x 27.71 mm)
 pcb_len = 110.54;
@@ -77,7 +77,8 @@ boss_inset = 5.6;
 
 // Single stepped split-seam circular port on X=outer_len wall (+12V, GND, W-Bus)
 main_cable_d = 8.0;
-clamp_cheek = 3.0;     // Thick side cheeks on lid half-circle counterpart so it never snaps
+clamp_cheek = 3.0;     // Thick side cheeks on lid counterpart so it never snaps
+clamp_overlap = 1.5;   // Lid cheeks interlock 1.5 mm past the circle centerline
 clamp_w = main_cable_d + 2 * clamp_cheek;  // 14.0 mm stepped pocket width
 
 $fn = 40;
@@ -231,13 +232,13 @@ module base_shell() {
         }
 
         // Single stepped split-seam circular cable exit port on X=outer_len wall (+12V, GND, W-Bus)
-        // Lower half-circle in base + thick upper half-circle counterpart in lid = seamless 8 mm circle!
+        // Circle center is 4 mm below rim; stepped pocket goes 1.5 mm past center so lid interlocks cleanly!
         translate([outer_len - wall - 0.5, bay2_cy, base_h - main_cable_d / 2])
             rotate([0, 90, 0])
                 cylinder(d = main_cable_d, h = wall + 1.0);
-        // Stepped upper pocket (14 mm wide x 4 mm deep) receiving the lid's sturdy half-circle counterpart
-        translate([outer_len - wall - 0.5, bay2_cy - clamp_w / 2, base_h - main_cable_d / 2])
-            cube([wall + 1.0, clamp_w, main_cable_d / 2 + 0.5]);
+        // Stepped pocket (14 mm wide, 5.5 mm deep = 4.0 mm to center + 1.5 mm interlock overlap)
+        translate([outer_len - wall - 0.5, bay2_cy - clamp_w / 2, base_h - main_cable_d / 2 - clamp_overlap])
+            cube([wall + 1.0, clamp_w, main_cable_d / 2 + clamp_overlap + 0.5]);
 
         // Clean pill-shaped side vent slots on Bay 2 outer wall (Y = outer_w)
         if (enable_vents) {
@@ -313,24 +314,27 @@ module flat_lid() {
                             );
                     for (pt = boss_pts) {
                         translate([pt[0] - (wall + fit_tol), pt[1] - (wall + fit_tol), -0.1])
-                            cylinder(d = boss_d + 1.2, h = lip_h + 0.2);
+                            cylinder(d = boss_d + 1.6, h = lip_h + 0.2);
                     }
                     translate([inner_len - 2 * fit_tol - lip_t - 0.5, lid_cable_y - (wall + fit_tol) - clamp_w / 2 - 0.5, -0.1])
                         cube([lip_t + 1.0, clamp_w + 1.0, lip_h + 0.2]);
                 }
             }
 
-            // Sturdy lid half-circle counterpart (4.2 mm thick in X, 3 mm side cheeks -> won't snap!)
-            // Drops into base's stepped pocket to form a seamless 8 mm circular cable port
-            clamp_depth_x = wall + lip_t;   // 4.2 mm thick, fused into outer wall + lip
-            clamp_lid_w = clamp_w - 2 * fit_tol;
-            clamp_h = main_cable_d / 2;     // 4.0 mm tall (upper half of the 8 mm circle)
+            // Sturdy lid interlocking cable counterpart (4.2 mm thick in X, 2.65 mm side cheeks)
+            // Extends 1.5 mm past the circle centerline (with 0.35 mm play in X/Y/Z so lid seats flush!)
+            clamp_depth_x = wall + lip_t;
+            clamp_lid_w = clamp_w - 2 * fit_tol;          // 0.35 mm side play on each cheek
+            clamp_h = main_cable_d / 2 + clamp_overlap - fit_tol;  // 5.15 mm (0.35 mm Z play)
             difference() {
                 translate([outer_len - clamp_depth_x, lid_cable_y - clamp_lid_w / 2, lid_t])
                     cube([clamp_depth_x, clamp_lid_w, clamp_h]);
-                translate([outer_len - clamp_depth_x - 0.5, lid_cable_y, lid_t + clamp_h])
+                // Upper semicircle of 8 mm hole + straight clearance down to cheek tips
+                translate([outer_len - clamp_depth_x - 0.5, lid_cable_y, lid_t + main_cable_d / 2])
                     rotate([0, 90, 0])
                         cylinder(d = main_cable_d, h = clamp_depth_x + 1.0);
+                translate([outer_len - clamp_depth_x - 0.5, lid_cable_y - main_cable_d / 2, lid_t + main_cable_d / 2])
+                    cube([clamp_depth_x + 1.0, main_cable_d, clamp_overlap + 0.5]);
             }
         }
 
