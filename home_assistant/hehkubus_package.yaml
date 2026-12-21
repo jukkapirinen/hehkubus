@@ -1,13 +1,14 @@
 # Home Assistant package for HehkuBus (VW Caddy Webasto Thermo Top V)
 #
 # Install:
-#   1. Copy this file to /config/packages/hehkubus.yaml
+#   1. Add `hehkubus_webhook_id: "<your random secret>"` to /config/secrets.yaml
+#   2. Copy this file to /config/packages/hehkubus.yaml
 #      (ensure `packages: !include_dir_named packages` is under `homeassistant:` in configuration.yaml)
-#   2. Reload YAML / restart Home Assistant.
-#   3. In ESP32 include/secrets.h, set:
+#   3. Reload YAML / restart Home Assistant.
+#   4. In ESP32 include/secrets.h (or NVS setup portal), set:
 #        HA_ENDPOINT_URL = "https://your-ha-domain.example"
 #        HA_BEARER_TOKEN = "<your non-admin Long-Lived Access Token>"
-#        HA_WEBHOOK_ID   = "<your random secret webhook_id>"
+#        HA_WEBHOOK_ID   = "<same value as hehkubus_webhook_id in secrets.yaml>"
 #
 # HehkuBus will automatically:
 #   - POST telemetry to /api/webhook/<HA_WEBHOOK_ID>
@@ -56,11 +57,11 @@ input_datetime:
 
 template:
   # Trigger-based webhook sensor (works with 0 admin privileges!)
-  # Replace "hehkubus_REPLACE_WITH_SECRET_ID" with a long random string
-  # and put the exact same value in ESP32 include/secrets.h as HA_WEBHOOK_ID.
+  # Put `hehkubus_webhook_id: "<long random string>"` in Home Assistant /config/secrets.yaml
+  # and set the exact same value in ESP32 NVS / include/secrets.h as HA_WEBHOOK_ID.
   - trigger:
       - platform: webhook
-        webhook_id: "hehkubus_REPLACE_WITH_SECRET_ID"
+        webhook_id: !secret hehkubus_webhook_id
         allowed_methods:
           - POST
         local_only: false

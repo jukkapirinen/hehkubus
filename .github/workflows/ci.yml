@@ -93,8 +93,8 @@ jobs:
           ha = Path("home_assistant/hehkubus_package.yaml")
           if ha.is_file():
               ha_text = ha.read_text(encoding="utf-8")
-              if 'webhook_id: "hehkubus_REPLACE_WITH_SECRET_ID"' not in ha_text:
-                  errors.append("home_assistant/hehkubus_package.yaml: webhook_id must use placeholder hehkubus_REPLACE_WITH_SECRET_ID")
+              if "webhook_id: !secret hehkubus_webhook_id" not in ha_text:
+                  errors.append("home_assistant/hehkubus_package.yaml: webhook_id must use !secret hehkubus_webhook_id")
 
           if errors:
               print("SECRET CHECK FAILED:")
