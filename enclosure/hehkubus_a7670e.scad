@@ -69,12 +69,13 @@ inner_w = bay1_w + divider_t + bay2_w;   // 63.8 mm
 standoff_h = slim_no_battery_holder ? 3.5 : 13.5;
 inner_h = slim_no_battery_holder ? 15.5 : 25.5;
 
-// Internal corner M3 hardware (captive hex-nut traps)
+// Internal corner M3 hardware (flat-seated captive hex-nut traps & counterbores)
 m3_hole_d = 3.3;
 m3_head_d = 6.2;
-m3_head_depth = 1.2;
+m3_head_depth = 1.6;
 m3_nut_af = 6.0;       // Standard M3 nut = 5.5 mm across flats (+0.5 mm clearance)
 m3_nut_h = 2.8;
+bridge_layer = 0.0;    // Set 0.2 if you want a single-layer sacrificial bridge to poke through
 boss_d = 8.6;
 boss_inset = 5.2;
 
@@ -197,8 +198,6 @@ module base_shell() {
     pcb_cx = pcb_x0 + pcb_len / 2;
     pcb_cy = wall + 0.8 + pcb_w / 2;
     bay2_cy = wall + bay1_w + divider_t + bay2_w / 2;
-    nut_corner_d = (2 * m3_nut_af) / sqrt(3);
-    taper_h = (nut_corner_d - m3_hole_d) / 2;
 
     difference() {
         union() {
@@ -212,13 +211,11 @@ module base_shell() {
             corner_bosses(base_h);
         }
 
-        // Captive M3 hex-nut traps with 45-deg self-supporting ceiling
+        // Flat-seated captive M3 hex-nut traps + straight clearance holes
         for (pt = boss_pts) {
             translate([pt[0], pt[1], -0.1])
                 hex_prism(m3_nut_af, m3_nut_h + 0.1);
-            translate([pt[0], pt[1], m3_nut_h - 0.05])
-                cylinder(d1 = nut_corner_d, d2 = m3_hole_d, h = taper_h + 0.1);
-            translate([pt[0], pt[1], m3_nut_h + taper_h])
+            translate([pt[0], pt[1], m3_nut_h + bridge_layer])
                 cylinder(d = m3_hole_d, h = base_h + 1.0);
         }
 
@@ -285,7 +282,6 @@ module flat_lid() {
     bay2_cy = wall + bay1_w + divider_t + bay2_w / 2;
     // Lid prints face-down and flips 180 deg around X-axis onto base -> Y mirrors!
     lid_cable_y = outer_w - bay2_cy;
-    cb_taper_h = (m3_head_d - m3_hole_d) / 2;
     corner_clear = boss_inset + boss_d / 2 + 1.2 - (wall + fit_tol);
 
     difference() {
@@ -354,13 +350,11 @@ module flat_lid() {
             rotate([0, 90, 0])
                 cylinder(d = main_cable_d, h = wall + 1.0);
 
-        // M3 clearance holes + 45-deg counterbore transition
+        // Flat-seated M3 socket-cap counterbores + straight clearance holes
         for (pt = boss_pts) {
             translate([pt[0], pt[1], -0.1])
                 cylinder(d = m3_head_d, h = m3_head_depth + 0.1);
-            translate([pt[0], pt[1], m3_head_depth - 0.01])
-                cylinder(d1 = m3_head_d, d2 = m3_hole_d, h = cb_taper_h + 0.02);
-            translate([pt[0], pt[1], m3_head_depth + cb_taper_h])
+            translate([pt[0], pt[1], m3_head_depth + bridge_layer])
                 cylinder(d = m3_hole_d, h = lid_total_h + 1.0);
         }
 
