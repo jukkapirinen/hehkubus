@@ -114,7 +114,7 @@ size_t extractDigits(const char* input, char* outBuf, size_t outBufCap) {
     return n;
 }
 
-bool phoneNumbersMatch(const char* a, const char* b) {
+static bool singlePhoneMatch(const char* a, const char* b) {
     char da[32];
     char db[32];
     const size_t la = extractDigits(a, da, sizeof(da));
@@ -131,6 +131,39 @@ bool phoneNumbersMatch(const char* a, const char* b) {
     }
 
     return (la == lb) && (memcmp(da, db, la) == 0);
+}
+
+bool phoneNumbersMatch(const char* caller, const char* allowedList) {
+    if (caller == nullptr || allowedList == nullptr) {
+        return false;
+    }
+
+    // Support comma- or semicolon-separated whitelist (e.g. "+358501234567,+358401234567")
+    const char* p = allowedList;
+    while (*p != '\0') {
+        while (*p == ',' || *p == ';' || *p == ' ' || *p == '\t') {
+            ++p;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        const char* start = p;
+        while (*p != '\0' && *p != ',' && *p != ';') {
+            ++p;
+        }
+        char entry[40] = {0};
+        size_t len = static_cast<size_t>(p - start);
+        if (len >= sizeof(entry)) {
+            len = sizeof(entry) - 1;
+        }
+        memcpy(entry, start, len);
+        entry[len] = '\0';
+
+        if (singlePhoneMatch(caller, entry)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool extractFirstQuoted(const char* line, char* outBuf, size_t outBufCap) {
