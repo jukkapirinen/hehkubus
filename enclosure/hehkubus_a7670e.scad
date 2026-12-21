@@ -75,8 +75,10 @@ m3_nut_h = 2.8;
 boss_d = 9.0;
 boss_inset = 5.6;
 
-// Single split-seam circular port on X=outer_len wall (+12V, GND, W-Bus harness)
+// Single stepped split-seam circular port on X=outer_len wall (+12V, GND, W-Bus)
 main_cable_d = 8.0;
+clamp_cheek = 3.0;     // Thick side cheeks on lid half-circle counterpart so it never snaps
+clamp_w = main_cable_d + 2 * clamp_cheek;  // 14.0 mm stepped pocket width
 
 $fn = 40;
 
@@ -228,12 +230,14 @@ module base_shell() {
                 stadium_slot_y(13.0, 7.2, 1.0);
         }
 
-        // Single drop-in circular cable exit port on X=outer_len wall (+12V, GND, W-Bus)
-        translate([outer_len - wall - 0.5, bay2_cy, base_h - main_cable_d / 2 + 1.0])
+        // Single stepped split-seam circular cable exit port on X=outer_len wall (+12V, GND, W-Bus)
+        // Lower half-circle in base + thick upper half-circle counterpart in lid = seamless 8 mm circle!
+        translate([outer_len - wall - 0.5, bay2_cy, base_h - main_cable_d / 2])
             rotate([0, 90, 0])
                 cylinder(d = main_cable_d, h = wall + 1.0);
-        translate([outer_len - wall - 0.5, bay2_cy - main_cable_d / 2, base_h - main_cable_d / 2 + 1.0])
-            cube([wall + 1.0, main_cable_d, main_cable_d]);
+        // Stepped upper pocket (14 mm wide x 4 mm deep) receiving the lid's sturdy half-circle counterpart
+        translate([outer_len - wall - 0.5, bay2_cy - clamp_w / 2, base_h - main_cable_d / 2])
+            cube([wall + 1.0, clamp_w, main_cable_d / 2 + 0.5]);
 
         // Clean pill-shaped side vent slots on Bay 2 outer wall (Y = outer_w)
         if (enable_vents) {
@@ -284,6 +288,9 @@ module base_shell() {
 // =============================================================================
 module flat_lid() {
     bay2_cy = wall + bay1_w + divider_t + bay2_w / 2;
+    // Lid prints face-down and flips 180 deg around the X-axis onto the base,
+    // so Y mirrors to (outer_w - bay2_cy) while X stays aligned!
+    lid_cable_y = outer_w - bay2_cy;
     lip_h = 2.0;
     lip_t = 1.6;
     cb_taper_h = (m3_head_d - m3_hole_d) / 2;
@@ -308,9 +315,22 @@ module flat_lid() {
                         translate([pt[0] - (wall + fit_tol), pt[1] - (wall + fit_tol), -0.1])
                             cylinder(d = boss_d + 1.2, h = lip_h + 0.2);
                     }
-                    translate([inner_len - 2 * fit_tol - lip_t - 0.5, bay2_cy - (wall + fit_tol) - main_cable_d / 2 - 1.0, -0.1])
-                        cube([lip_t + 1.0, main_cable_d + 2.0, lip_h + 0.2]);
+                    translate([inner_len - 2 * fit_tol - lip_t - 0.5, lid_cable_y - (wall + fit_tol) - clamp_w / 2 - 0.5, -0.1])
+                        cube([lip_t + 1.0, clamp_w + 1.0, lip_h + 0.2]);
                 }
+            }
+
+            // Sturdy lid half-circle counterpart (4.2 mm thick in X, 3 mm side cheeks -> won't snap!)
+            // Drops into base's stepped pocket to form a seamless 8 mm circular cable port
+            clamp_depth_x = wall + lip_t;   // 4.2 mm thick, fused into outer wall + lip
+            clamp_lid_w = clamp_w - 2 * fit_tol;
+            clamp_h = main_cable_d / 2;     // 4.0 mm tall (upper half of the 8 mm circle)
+            difference() {
+                translate([outer_len - clamp_depth_x, lid_cable_y - clamp_lid_w / 2, lid_t])
+                    cube([clamp_depth_x, clamp_lid_w, clamp_h]);
+                translate([outer_len - clamp_depth_x - 0.5, lid_cable_y, lid_t + clamp_h])
+                    rotate([0, 90, 0])
+                        cylinder(d = main_cable_d, h = clamp_depth_x + 1.0);
             }
         }
 
@@ -324,10 +344,10 @@ module flat_lid() {
                 cylinder(d = m3_hole_d, h = lid_t + lip_h);
         }
 
-        // Subtle recessed label on outer lid face (0.4 mm deep, crisp & support-free)
+        // Subtle recessed label on outer lid face (mirrored in Y so it reads right-side-up after X-flip)
         if (enable_lid_label) {
             translate([outer_len / 2, outer_w / 2, -0.05])
-                mirror([1, 0, 0])
+                mirror([0, 1, 0])
                     linear_extrude(height = 0.45)
                         text("HEHKUBUS", size = 7.5, font = "Liberation Sans:style=Bold",
                              halign = "center", valign = "center");
