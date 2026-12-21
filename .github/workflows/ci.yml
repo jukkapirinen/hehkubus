@@ -2,9 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, test]
   pull_request:
-    branches: [main]
+    branches: [main, test]
+
+permissions:
+  contents: write
 
 jobs:
   secret-check:
@@ -128,8 +131,35 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      - name: Run native unit tests
+      - name: Run native unit & simulated controller tests
         run: pio test -e native
 
-      - name: Build ESP32-C3 firmware
-        run: pio run -e esp32-c3
+      - name: Build ESP32-C3 and ESP32-S2 Mini firmware + OTA manifests
+        run: |
+          CHANNEL="test"
+          if [ "${GITHUB_REF_NAME}" = "main" ]; then CHANNEL="main"; fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          FW_VER="${CHANNEL}-${SHORT_SHA}"
+          echo "Building HehkuBus ${FW_VER}..."
+          PLATFORMIO_BUILD_FLAGS="-D HEHKUBUS_FW_VERSION=\\\"${FW_VER}\\\"" pio run -e esp32-c3 -e esp32-s2-mini
+          mkdir -p dist
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/ota"
+          for BOARD in esp32-c3 esp32-s2-mini; do
+            OUT="dist/hehkubus-${CHANNEL}-${BOARD}.bin"
+            cp ".pio/build/${BOARD}/firmware.bin" "$OUT"
+            SHA=$(sha256sum "$OUT" | awk '{print $1}')
+            printf '{"version":"%s","url":"%s/hehkubus-%s-%s.bin","sha256":"%s"}\n' \
+              "$FW_VER" "$BASE_URL" "$CHANNEL" "$BOARD" "$SHA" \
+              > "dist/manifest-${CHANNEL}-${BOARD}.json"
+          done
+          ls -lh dist/
+
+      - name: Publish OTA binaries and manifests to GitHub Release (ota)
+        if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'test')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view ota >/dev/null 2>&1; then
+            gh release create ota --title "HehkuBus OTA Rolling Channel (main & test)" --notes "Automated OTA firmware binaries and SHA-256 manifests for main and test channels."
+          fi
+          gh release upload ota dist/* --clobber
