@@ -158,6 +158,7 @@ ctrl::Config makeCtrlConfig() {
     c.extStopGraceMs = 15000;
     c.defaultHeatMin = config::DEFAULT_HEAT_MINUTES;
     c.defaultSleepSec = config::DEFAULT_SLEEP_SEC;
+    c.fwVersion = config::FW_VERSION;
     return c;
 }
 

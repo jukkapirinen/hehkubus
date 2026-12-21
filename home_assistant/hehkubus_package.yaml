@@ -79,9 +79,16 @@ template:
           rssi: "{{ trigger.json.rssi }}"
           net: "{{ trigger.json.net }}"
           wake: "{{ trigger.json.wake }}"
+          fw: "{{ trigger.json.fw }}"
           last_seen: "{{ now().isoformat() }}"
 
   - sensor:
+      - name: "HehkuBus Firmware"
+        unique_id: hehkubus_firmware
+        icon: mdi:chip
+        availability: "{{ state_attr('sensor.hehkubus_webasto', 'fw') is not none }}"
+        state: "{{ state_attr('sensor.hehkubus_webasto', 'fw') }}"
+
       - name: "HehkuBus Last Seen"
         unique_id: hehkubus_last_seen
         device_class: timestamp
@@ -141,6 +148,7 @@ template:
           last_seen: "{{ state_attr('sensor.hehkubus_webasto', 'last_seen') }}"
           rssi: "{{ state_attr('sensor.hehkubus_webasto', 'rssi') }}"
           net: "{{ state_attr('sensor.hehkubus_webasto', 'net') }}"
+          fw: "{{ state_attr('sensor.hehkubus_webasto', 'fw') }}"
           sleep_sec: >-
             {% set max_sleep = (states('input_number.hehkubus_poll_interval') | int(60)) * 60 %}
             {% set sched_on = is_state('input_boolean.hehkubus_schedule_enabled', 'on') %}

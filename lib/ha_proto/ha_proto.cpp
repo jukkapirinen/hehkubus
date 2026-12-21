@@ -14,6 +14,7 @@ size_t buildTelemetryJson(const Telemetry& t, char* outBuf, size_t outBufCap) {
 
     const char* net = (t.netType != nullptr) ? t.netType : "none";
     const char* wake = (t.wakeReason != nullptr) ? t.wakeReason : "boot";
+    const char* fw = (t.fwVersion != nullptr) ? t.fwVersion : "";
 
     char coolantBuf[16];
     if (t.hasCoolant) {
@@ -26,7 +27,7 @@ size_t buildTelemetryJson(const Telemetry& t, char* outBuf, size_t outBufCap) {
         outBuf,
         outBufCap,
         "{\"battery_v\":%.2f,\"coolant_c\":%s,\"flame\":%s,\"heating\":%s,"
-        "\"op_state\":%u,\"rssi\":%d,\"net\":\"%s\",\"wake\":\"%s\"}",
+        "\"op_state\":%u,\"rssi\":%d,\"net\":\"%s\",\"wake\":\"%s\",\"fw\":\"%s\"}",
         t.batteryMv / 1000.0,
         coolantBuf,
         t.flame ? "true" : "false",
@@ -34,7 +35,8 @@ size_t buildTelemetryJson(const Telemetry& t, char* outBuf, size_t outBufCap) {
         static_cast<unsigned>(t.opState),
         static_cast<int>(t.rssi),
         net,
-        wake);
+        wake,
+        fw);
 
     if (n < 0) {
         outBuf[0] = '\0';

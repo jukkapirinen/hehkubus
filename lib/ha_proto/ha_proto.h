@@ -22,6 +22,7 @@ struct Telemetry {
     int8_t rssi = 0;
     const char* netType = "none";      // "wifi" | "gprs" | "none"
     const char* wakeReason = "boot";   // "boot" | "timer" | "call" | "sms" | "manual"
+    const char* fwVersion = "";        // e.g. "main-a1b2c3d" or "test-986f733"
 };
 
 struct Reply {
