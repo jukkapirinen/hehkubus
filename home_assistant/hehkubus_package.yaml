@@ -185,3 +185,17 @@ automation:
           entity_id:
             - input_boolean.hehkubus_heat
             - input_boolean.hehkubus_schedule_enabled
+
+  - id: hehkubus_reset_ota_toggle
+    alias: "HehkuBus: Reset One-Shot OTA Trigger After Check-In"
+    trigger:
+      - platform: state
+        entity_id: sensor.hehkubus_last_seen
+    condition:
+      - condition: state
+        entity_id: input_boolean.hehkubus_ota_update
+        state: "on"
+    action:
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.hehkubus_ota_update
