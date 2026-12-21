@@ -1,6 +1,7 @@
 #include "config_store.h"
 
 #include <Preferences.h>
+#include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
 
@@ -278,9 +279,48 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         html += "<a href='/export' style='display:block;text-align:center;padding:10px;background:#2b6cb0;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold'>Export hehkubus-config.json</a>";
         html += "<form method='POST' action='/import' style='margin-top:12px'>";
         html += "<label>Paste JSON to Import<textarea name='json' rows='6' style='width:100%;padding:8px;margin-top:4px;box-sizing:border-box;background:#222;color:#fff;border:1px solid #444;border-radius:6px' placeholder='{\"device_id\":\"hehkubus\",...}'></textarea></label>";
-        html += "<button type='submit' style='background:#2f855a'>Import JSON & Reboot</button></form></body></html>";
+        html += "<button type='submit' style='background:#2f855a'>Import JSON & Reboot</button></form>";
+        html += "<hr style='border-color:#333;margin:20px 0'>";
+        html += "<h3>Local Firmware Update (.bin)</h3>";
+        html += "<form method='POST' action='/update' enctype='multipart/form-data'>";
+        html += "<input type='file' name='firmware' accept='.bin' required>";
+        html += "<button type='submit' style='background:#805ad5'>Upload & Flash Firmware</button></form></body></html>";
         server.send(200, "text/html", html);
     });
+
+    server.on(
+        "/update",
+        HTTP_POST,
+        [&]() {
+            const bool ok = !Update.hasError();
+            server.send(ok ? 200 : 500,
+                        "text/html",
+                        ok ? "<h2>Firmware Flashed! Rebooting HehkuBus...</h2>"
+                           : String("<h2>Flash Failed: ") + Update.errorString() + "</h2><a href='/'>Back</a>");
+            if (ok) {
+                saved = true;
+            }
+        },
+        [&]() {
+            HTTPUpload& upload = server.upload();
+            if (upload.status == UPLOAD_FILE_START) {
+                Serial.printf("[PORTAL] Local OTA upload start: %s\n", upload.filename.c_str());
+                if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+                    Serial.printf("[PORTAL] Update.begin error: %s\n", Update.errorString());
+                }
+            } else if (upload.status == UPLOAD_FILE_WRITE) {
+                if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+                    Serial.printf("[PORTAL] Update.write error: %s\n", Update.errorString());
+                }
+            } else if (upload.status == UPLOAD_FILE_END) {
+                if (Update.end(true)) {
+                    Serial.printf("[PORTAL] Local OTA success (%u bytes)!\n",
+                                  static_cast<unsigned>(upload.totalSize));
+                } else {
+                    Serial.printf("[PORTAL] Update.end error: %s\n", Update.errorString());
+                }
+            }
+        });
 
     server.on("/export", HTTP_GET, [&]() {
         server.sendHeader("Content-Disposition", "attachment; filename=\"hehkubus-config.json\"");
