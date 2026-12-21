@@ -260,7 +260,7 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         addField("Home Assistant URL", "ha_url", cfg.haUrl);
         addField("HA Bearer Token (leave blank to keep)", "ha_token", "", "password");
         addField("HA Webhook ID (leave blank to keep)", "ha_hook", "", "password");
-        addField("Allowed Phone (+358...)", "phone", cfg.allowedPhone);
+        addField("Allowed Phone(s) (comma-separated, e.g. +35850...,+35840...)", "phone", cfg.allowedPhone);
         addField("GPRS APN", "apn", cfg.gprsApn);
         addField("Default Heat Duration (5-60 min)", "heat_min", String(cfg.defaultHeatMin), "number");
 
