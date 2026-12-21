@@ -7,6 +7,7 @@
 #include "secrets.h.example"
 #endif
 #include "ha_proto.h"
+#include "heater_ctrl.h"
 #include "net_client.h"
 #include "power_mgr.h"
 #include "sim808_client.h"
@@ -36,15 +37,122 @@ WBusTransport wbusBus(WBusSerial,
                       config::PIN_WBUS_RX,
                       config::PIN_WBUS_SLP);
 
-// Heating state
-bool heatingActive = false;
+// Thin hardware adapters bridging HeaterController -> ESP32 peripherals
+class EspWbusAdapter : public ctrl::IWbus {
+public:
+    void setTransceiverActive(bool active) override { wbusBus.setTransceiverActive(active); }
+    void sendWakeBreak() override { wbusBus.sendWakeBreak(); }
+
+    bool startParkingHeat(uint8_t minutes) override {
+        Serial.printf("\n[CTRL] >>> STARTING PARKING HEAT (%u min) <<<\n", static_cast<unsigned>(minutes));
+        wbus::Frame reply;
+        const bool ok = wbusBus.startParkingHeat(minutes, reply);
+        if (ok && reply.command == (wbus::CMD_PARKING_HEAT | 0x80)) {
+            Serial.println("[CTRL] Heater ACKed Parking Heat (0xA1)!");
+        } else {
+            Serial.println("[CTRL] No 0xA1 ACK yet (will continue sending 0x44 keep-alive every 10s)");
+        }
+        return ok;
+    }
+
+    bool stopHeater() override {
+        Serial.println("\n[CTRL] >>> STOPPING HEATER (0x10) <<<");
+        wbus::Frame reply;
+        const bool ok = wbusBus.stopHeater(reply);
+        if (ok && reply.command == (wbus::CMD_STOP | 0x80)) {
+            Serial.println("[CTRL] Heater ACKed Stop (0x90)!");
+        }
+        return ok;
+    }
+
+    bool sendKeepAlive() override {
+        wbus::Frame reply;
+        return wbusBus.sendKeepAlive(reply);
+    }
+
+    bool readBasicSensors(int16_t* outCoolantC, uint16_t* outBattMv, bool* outFlame) override {
+        wbus::Frame reply;
+        if (!wbusBus.readSensor(wbus::SENSOR_BASIC, reply)) {
+            return false;
+        }
+        const wbus::BasicSensors s = wbus::decodeBasicSensors(reply);
+        if (!s.valid) {
+            return false;
+        }
+        if (outCoolantC) *outCoolantC = s.coolantTempC;
+        if (outBattMv) *outBattMv = s.voltageMv;
+        if (outFlame) *outFlame = (s.flameDetected != 0);
+        return true;
+    }
+
+    bool readOpState(uint8_t* outOpState) override {
+        wbus::Frame reply;
+        if (!wbusBus.readSensor(wbus::SENSOR_OP_STATE, reply)) {
+            return false;
+        }
+        if (reply.valid && reply.command == (wbus::CMD_READ_SENSOR | 0x80) &&
+            reply.payloadLen >= 2 && reply.payload[0] == wbus::SENSOR_OP_STATE) {
+            if (outOpState) *outOpState = reply.payload[1];
+            return true;
+        }
+        return false;
+    }
+};
+
+class EspHaAdapter : public ctrl::IHaClient {
+public:
+    bool pollHomeAssistant(const ha::Telemetry& t, ha::Reply& outReply) override {
+        String netUsed;
+        if (!netClient.pollHomeAssistant(t, outReply, &netUsed)) {
+            return false;
+        }
+        Serial.printf("[HA] Command via %s: cmd=%u duration=%u sleep_sec=%u\n",
+                      netUsed.c_str(),
+                      static_cast<unsigned>(outReply.cmd),
+                      static_cast<unsigned>(outReply.durationMin),
+                      static_cast<unsigned>(outReply.sleepSec));
+        return true;
+    }
+
+    bool pushTelemetry(const ha::Telemetry& t) override { return netClient.pushTelemetry(t); }
+};
+
+class EspSmsAdapter : public ctrl::ISmsReply {
+public:
+    bool sendSms(const char* phone, const char* msg) override { return sim808.sendSms(phone, msg); }
+    void queryQuickHealth(char* outBuf, size_t outCap) override {
+        const String h = sim808.queryQuickHealth();
+        strncpy(outBuf, h.c_str(), outCap - 1);
+        outBuf[outCap - 1] = '\0';
+    }
+};
+
+class EspLedAdapter : public ctrl::IStatusLed {
+public:
+    void setHeatLed(bool on) override {
+        // ESP32-C3 onboard blue LED on GPIO 8 is active-HIGH on this board
+        digitalWrite(config::PIN_STATUS_LED, on ? HIGH : LOW);
+    }
+};
+
+EspWbusAdapter wbusAdapter;
+EspHaAdapter haAdapter;
+EspSmsAdapter smsAdapter;
+EspLedAdapter ledAdapter;
+
+ctrl::Config makeCtrlConfig() {
+    ctrl::Config c;
+    c.keepAliveIntervalMs = config::KEEPALIVE_INTERVAL_MS;
+    c.haActivePollMs = config::HA_ACTIVE_REPORT_MS;
+    c.extStopGraceMs = 15000;
+    c.defaultHeatMin = config::DEFAULT_HEAT_MINUTES;
+    c.defaultSleepSec = config::DEFAULT_SLEEP_SEC;
+    return c;
+}
+
+ctrl::HeaterController controller(wbusAdapter, haAdapter, smsAdapter, ledAdapter, makeCtrlConfig());
+
 bool serialOverride = false;
-uint8_t targetMinutes = config::DEFAULT_HEAT_MINUTES;
-uint32_t heatStartMs = 0;
-uint32_t lastKeepAliveMs = 0;
-uint32_t lastHaReportMs = 0;
-uint8_t consecutiveStopReads = 0;
-uint32_t nextSleepSec = config::DEFAULT_SLEEP_SEC;
 bool autoSleepActive = config::AUTO_DEEP_SLEEP;
 uint32_t wakeListenUntilMs = 0;
 
@@ -55,11 +163,6 @@ uint32_t lastTriggerChangeMs = 0;
 
 // Serial input buffer
 String serialLine;
-
-void setHeatLed(bool on) {
-    // ESP32-C3 onboard blue LED on GPIO 8 is active-HIGH on this board
-    digitalWrite(config::PIN_STATUS_LED, on ? HIGH : LOW);
-}
 
 void printBanner() {
     Serial.println();
@@ -80,34 +183,8 @@ void printBanner() {
     Serial.println("==========================================");
 }
 
-ha::Telemetry collectTelemetry(const char* wakeReason) {
-    ha::Telemetry t;
-    t.heatingActive = heatingActive;
-    t.wakeReason = wakeReason;
-
-    wbus::Frame reply;
-    if (wbusBus.readSensor(wbus::SENSOR_BASIC, reply)) {
-        const wbus::BasicSensors s = wbus::decodeBasicSensors(reply);
-        if (s.valid) {
-            t.coolantTempC = s.coolantTempC;
-            t.hasCoolant = true;
-            t.batteryMv = s.voltageMv;
-            t.flame = s.flameDetected;
-        }
-    }
-
-    if (wbusBus.readSensor(wbus::SENSOR_OP_STATE, reply)) {
-        if (reply.valid && reply.command == (wbus::CMD_READ_SENSOR | 0x80) &&
-            reply.payloadLen >= 2 && reply.payload[0] == wbus::SENSOR_OP_STATE) {
-            t.opState = reply.payload[1];
-        }
-    }
-
-    return t;
-}
-
 void logTelemetry() {
-    const ha::Telemetry t = collectTelemetry("manual");
+    const ha::Telemetry t = controller.collectTelemetry("manual");
     if (t.hasCoolant) {
         Serial.printf("[TELEMETRY] Coolant: %d C | Battery: %.2f V | Flame: %s | State: 0x%02X (%s)\n",
                       static_cast<int>(t.coolantTempC),
@@ -120,136 +197,20 @@ void logTelemetry() {
     }
 }
 
-void beginHeating(uint8_t minutes) {
-    targetMinutes = minutes;
-    heatingActive = true;
-    heatStartMs = millis();
-    consecutiveStopReads = 0;
-    setHeatLed(true);
-    Serial.printf("\n[CTRL] >>> STARTING PARKING HEAT (%u min) <<<\n",
-                  static_cast<unsigned>(targetMinutes));
-
-    wbusBus.setTransceiverActive(true);
-    wbusBus.sendWakeBreak();
-
-    wbus::Frame reply;
-    const bool ok = wbusBus.startParkingHeat(targetMinutes, reply);
-    if (ok && reply.command == (wbus::CMD_PARKING_HEAT | 0x80)) {
-        Serial.println("[CTRL] Heater ACKed Parking Heat (0xA1)!");
-    } else {
-        Serial.println("[CTRL] No 0xA1 ACK yet (will continue sending 0x44 keep-alive every 10s)");
-    }
-
-    lastKeepAliveMs = millis();
-    lastHaReportMs = lastKeepAliveMs;
-}
-
-void endHeating(bool sendStopFrame = true) {
-    heatingActive = false;
-    serialOverride = false;
-    consecutiveStopReads = 0;
-    setHeatLed(false);
-
-    if (sendStopFrame) {
-        Serial.println("\n[CTRL] >>> STOPPING HEATER (0x10) <<<");
-        wbus::Frame reply;
-        const bool ok = wbusBus.stopHeater(reply);
-        if (ok && reply.command == (wbus::CMD_STOP | 0x80)) {
-            Serial.println("[CTRL] Heater ACKed Stop (0x90)!");
-        }
-    } else {
-        Serial.println("\n[CTRL] >>> Heater stopped externally / fault detected — ceasing keep-alives <<<");
-    }
-
-    wbusBus.setTransceiverActive(false);
-    Serial.println("[CTRL] Transceiver SLP LOW (idle)");
-}
-
-void pollHaAndAct(const char* wakeReason) {
-    const ha::Telemetry t = collectTelemetry(wakeReason);
-    ha::Reply reply;
-    String netUsed;
-    if (!netClient.pollHomeAssistant(t, reply, &netUsed)) {
-        return;
-    }
-
-    Serial.printf("[HA] Command via %s: cmd=%u duration=%u sleep_sec=%u\n",
-                  netUsed.c_str(),
-                  static_cast<unsigned>(reply.cmd),
-                  static_cast<unsigned>(reply.durationMin),
-                  static_cast<unsigned>(reply.sleepSec));
-    nextSleepSec = reply.sleepSec;
-
-    if (reply.cmd == ha::Command::Start && !heatingActive) {
-        serialOverride = true;
-        beginHeating(reply.durationMin);
-        netClient.pushTelemetry(collectTelemetry("state_change"));
-    } else if (reply.cmd == ha::Command::Stop && heatingActive) {
-        endHeating(true);
-        netClient.pushTelemetry(collectTelemetry("state_change"));
-    }
-}
-
 void onWhitelistedCall(const char* callerNumber) {
     Serial.printf("[CTRL] 0 EUR call wake from %s -> polling Home Assistant...\n", callerNumber);
-    pollHaAndAct("call");
+    serialOverride = true;
+    controller.onWhitelistedCall(millis());
 }
 
 void onWhitelistedSms(const char* senderNumber, const modem::SmsCommand& cmd, const char* rawBody) {
-    String reply;
-    switch (cmd.action) {
-        case modem::SmsAction::Start:
-            serialOverride = true;
-            beginHeating(cmd.durationMin);
-            reply = "HehkuBus: Heating STARTED (" + String(cmd.durationMin) + " min)";
-            sim808.sendSms(senderNumber, reply.c_str());
-            netClient.pushTelemetry(collectTelemetry("sms"));
-            return;
-
-        case modem::SmsAction::Stop:
-            endHeating(true);
-            reply = "HehkuBus: Heating STOPPED";
-            sim808.sendSms(senderNumber, reply.c_str());
-            netClient.pushTelemetry(collectTelemetry("sms"));
-            return;
-
-        case modem::SmsAction::Status: {
-            const ha::Telemetry t = collectTelemetry("sms");
-            if (t.hasCoolant) {
-                reply = "HehkuBus: HEAT=" + String(heatingActive ? "ON" : "OFF") +
-                        " Coolant=" + String(t.coolantTempC) + "C" +
-                        " Batt=" + String(t.batteryMv / 1000.0f, 1) + "V" +
-                        " State=" + String(wbus::operatingStateName(t.opState));
-            } else {
-                reply = "HehkuBus: HEAT=" + String(heatingActive ? "ON" : "OFF") +
-                        " WBus=offline | " + sim808.queryQuickHealth();
-            }
-            break;
-        }
-
-        case modem::SmsAction::Ping:
-            reply = "HehkuBus OK! " + sim808.queryQuickHealth();
-            break;
-
-        case modem::SmsAction::Sync:
-            pollHaAndAct("sms");
-            reply = "HehkuBus HA synced! HEAT=" + String(heatingActive ? "ON" : "OFF");
-            break;
-
-        case modem::SmsAction::Help:
-            reply = "HehkuBus: 1/ON [min]=Start | 0/OFF=Stop | S=Status | P=Ping | HA=Sync | ?=Help";
-            break;
-
-        default:
-            Serial.printf("[CTRL] Unknown SMS command: '%s'\n", rawBody);
-            reply = "Unknown cmd. Text ? for help (1/ON, 0/OFF, S, P, HA)";
-            break;
+    (void)rawBody;
+    if (cmd.action == modem::SmsAction::Start || cmd.action == modem::SmsAction::Sync) {
+        serialOverride = true;
+    } else if (cmd.action == modem::SmsAction::Stop) {
+        serialOverride = false;
     }
-
-    if (reply.length() > 140) {
-        reply = reply.substring(0, 140);
-    }
-    sim808.sendSms(senderNumber, reply.c_str());
+    controller.onWhitelistedSms(senderNumber, cmd, millis());
 }
 
 void handleSerialCommand(String cmd) {
@@ -267,19 +228,19 @@ void handleSerialCommand(String cmd) {
         wbusBus.setTransceiverActive(true);
         wbusBus.sendWakeBreak();
         logTelemetry();
-        if (!heatingActive) {
+        if (!controller.isHeating()) {
             wbusBus.setTransceiverActive(false);
         }
     } else if (cmd == "status") {
         Serial.printf("\n[STATUS] Heating: %s | Target: %u min | Trigger GPIO %d: %s | Sim: %s\n",
-                      heatingActive ? "ACTIVE" : "IDLE",
-                      static_cast<unsigned>(targetMinutes),
+                      controller.isHeating() ? "ACTIVE" : "IDLE",
+                      static_cast<unsigned>(controller.targetMinutes()),
                       config::PIN_TRIGGER,
                       digitalRead(config::PIN_TRIGGER) == LOW ? "SHORTED (ON)" : "OPEN (OFF)",
                       wbusBus.isSimulationMode() ? "ON" : "OFF");
         wbusBus.setTransceiverActive(true);
         logTelemetry();
-        if (!heatingActive) {
+        if (!controller.isHeating()) {
             wbusBus.setTransceiverActive(false);
         }
     } else if (cmd == "sim on") {
@@ -297,9 +258,10 @@ void handleSerialCommand(String cmd) {
             }
         }
         serialOverride = true;
-        beginHeating(mins);
+        controller.beginHeating(mins, millis());
     } else if (cmd == "stop") {
-        endHeating(true);
+        serialOverride = false;
+        controller.endHeating(true);
     } else if (cmd == "gsm") {
         sim808.printStatus();
     } else if (cmd == "gsm init") {
@@ -338,7 +300,8 @@ void handleSerialCommand(String cmd) {
         netClient.setWifiEnabled(true);
         Serial.println("[NET] Home Wi-Fi ENABLED");
     } else if (cmd == "ha") {
-        pollHaAndAct("manual");
+        serialOverride = true;
+        controller.pollHaAndAct("manual", millis());
     } else if (cmd == "sleep" || cmd.startsWith("sleep ")) {
         uint32_t sec = 60;
         if (cmd.startsWith("sleep ")) {
@@ -347,8 +310,8 @@ void handleSerialCommand(String cmd) {
                 sec = static_cast<uint32_t>(parsed);
             }
         }
-        if (heatingActive) {
-            endHeating(true);
+        if (controller.isHeating()) {
+            controller.endHeating(true);
         }
         wbusBus.setTransceiverActive(false);
         sim808.setSleep(true);
@@ -391,12 +354,12 @@ void pollTriggerPin() {
 
         if (stableTrigger) {
             serialOverride = false;
-            if (!heatingActive) {
-                beginHeating(config::DEFAULT_HEAT_MINUTES);
+            if (!controller.isHeating()) {
+                controller.beginHeating(config::DEFAULT_HEAT_MINUTES, now);
             }
         } else {
-            if (heatingActive && !serialOverride) {
-                endHeating(true);
+            if (controller.isHeating() && !serialOverride) {
+                controller.endHeating(true);
             }
         }
     }
@@ -412,7 +375,7 @@ void setup() {
     }
 
     pinMode(config::PIN_STATUS_LED, OUTPUT);
-    setHeatLed(false);
+    ledAdapter.setHeatLed(false);
     pinMode(config::PIN_TRIGGER, INPUT_PULLUP);
 
     wbusBus.begin();
@@ -428,20 +391,21 @@ void setup() {
     const char* wake = power::wakeReasonName();
     if (strcmp(wake, "timer") == 0) {
         Serial.println("[BOOT] Timer wake -> polling Home Assistant...");
-        pollHaAndAct("timer");
+        serialOverride = true;
+        controller.pollHaAndAct("timer", millis());
         autoSleepActive = true;
     } else if (strcmp(wake, "gpio") == 0) {
         Serial.println("[BOOT] Call/SMS GPIO wake -> checking active call & listening 18s...");
         autoSleepActive = true;
         if (sim808.checkRingingCall()) {
-            // Call already caught via AT+CLCC and HA polled; no need to wait 18s
             wakeListenUntilMs = millis();
         } else {
             wakeListenUntilMs = millis() + config::GPIO_WAKE_LISTEN_MS;
         }
     } else if (autoSleepActive) {
         Serial.println("[BOOT] Cold boot (car mode) -> polling HA, then 30s USB grace window before deep sleep...");
-        pollHaAndAct("boot");
+        serialOverride = true;
+        controller.pollHaAndAct("boot", millis());
         wakeListenUntilMs = millis() + config::BOOT_GRACE_MS;
     }
 
@@ -449,7 +413,7 @@ void setup() {
         stableTrigger = true;
         lastRawTrigger = true;
         Serial.println("[BOOT] Trigger pin is shorted to GND -> starting heat immediately!");
-        beginHeating(config::DEFAULT_HEAT_MINUTES);
+        controller.beginHeating(config::DEFAULT_HEAT_MINUTES, millis());
     } else if (!autoSleepActive) {
         Serial.println("[BOOT] Idle. Type 'help' for W-Bus, SIM808, Wi-Fi, HA & sleep commands.");
     }
@@ -460,59 +424,13 @@ void loop() {
     pollTriggerPin();
     sim808.poll();
 
-    if (heatingActive) {
-        const uint32_t now = millis();
-
-        // Auto-stop when requested duration elapses
-        if ((now - heatStartMs) >= (static_cast<uint32_t>(targetMinutes) * 60000UL)) {
-            Serial.println("[CTRL] Target heating duration reached.");
-            endHeating(true);
-            netClient.pushTelemetry(collectTelemetry("timer_done"));
-            return;
-        }
-
-        // Periodic Home Assistant poll (POST telemetry + GET stop command) every 60s while heating
-        if ((now - lastHaReportMs) >= config::HA_ACTIVE_REPORT_MS) {
-            lastHaReportMs = now;
-            pollHaAndAct("active");
-            if (!heatingActive) {
-                return;
-            }
-        }
-
-        if ((now - lastKeepAliveMs) >= config::KEEPALIVE_INTERVAL_MS) {
-            lastKeepAliveMs = now;
-            wbus::Frame reply;
-
-            // Check W-Bus 0x50 0x07 BEFORE sending 0x44 keep-alive so an external stop
-            // (e.g. console button / cooldown / lockout) isn't overridden by keep-alive
-            if ((now - heatStartMs) >= 15000UL &&
-                wbusBus.readSensor(wbus::SENSOR_OP_STATE, reply) &&
-                reply.valid && reply.command == (wbus::CMD_READ_SENSOR | 0x80) &&
-                reply.payloadLen >= 2 && reply.payload[0] == wbus::SENSOR_OP_STATE) {
-                const uint8_t st = reply.payload[1];
-                if (ha::isHeaterStoppedOrFault(st)) {
-                    ++consecutiveStopReads;
-                    Serial.printf("[CTRL] Heater state 0x%02X (%s) [%u/2]\n",
-                                  st, wbus::operatingStateName(st), consecutiveStopReads);
-                    if (consecutiveStopReads >= 2) {
-                        endHeating(false);
-                        netClient.pushTelemetry(collectTelemetry("ext_stop"));
-                        return;
-                    }
-                } else {
-                    consecutiveStopReads = 0;
-                }
-            }
-
-            wbusBus.sendKeepAlive(reply);
-        }
+    if (controller.isHeating()) {
+        controller.tick(millis());
     } else if (autoSleepActive && millis() >= wakeListenUntilMs) {
-        // Automatic car deep-sleep cycle (after timer wake, GPIO wake window, or finished heating)
         wbusBus.setTransceiverActive(false);
         sim808.setSleep(true);
         SimSerial.end();
-        power::enterDeepSleep(nextSleepSec, config::PIN_SIM_RX);
+        power::enterDeepSleep(controller.nextSleepSec(), config::PIN_SIM_RX);
     }
 
     delay(10);
