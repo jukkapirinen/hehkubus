@@ -49,10 +49,10 @@ m2_dx = 105.56;
 m2_dy = 27.71;
 
 // Bay 2 drop-in cradle pocket sizes (add ~0.6 mm print clearance automatically)
-linttl_len = 55.0;
-linttl_w = 25.0;
-buck_len = 23.0;       // Fits standard MP1584EN / mini 5V buck (22 x 17 mm)
-buck_w = 18.0;
+linttl_len = 43.0;     // Measured LINTTL3: 43 x 20 x 12 mm
+linttl_w = 20.0;
+buck_len = 17.0;       // Measured 5V buck: 17 x 12 x 4 mm
+buck_w = 12.0;
 pocket_tol = 0.6;
 pocket_wall = 2.4;
 pocket_h = 8.5;
@@ -60,8 +60,8 @@ pocket_h = 8.5;
 inner_len = 126.0;     // Clears internal corner M3 bosses at both ends
 bay1_w = 35.0;         // Y = 0..35.0 mm (PCB sits flush near Y=0 for long-side USB-C)
 divider_t = 2.0;
-bay2_w = 33.0;         // Y = 37.0..70.0 mm (LINTTL3 & 5V buck drop-in cradles)
-inner_w = bay1_w + divider_t + bay2_w;   // 70.0 mm
+bay2_w = 27.0;         // Y = 37.0..64.0 mm (snug fit for 43x20 LINTTL3 + 17x12 buck)
+inner_w = bay1_w + divider_t + bay2_w;   // 64.0 mm
 
 standoff_h = slim_no_battery_holder ? 3.5 : 13.5;
 inner_h = slim_no_battery_holder ? 15.5 : 25.5;
@@ -268,15 +268,14 @@ module base_shell() {
     }
 
     // Snug drop-in cradle pockets in Bay 2 (100% solid bottom, zero fragile loops!)
-    // LINTTL3 (55 x 25 mm) centered at X = 42 mm (spans X = 12..72 mm)
-    dropin_cradle(wall + 42.0, bay2_cy, linttl_len, linttl_w);
+    // LINTTL3 (43 x 20 mm) centered at X = 38 mm (cradle spans X = 13.8..62.2 mm)
+    dropin_cradle(wall + 38.0, bay2_cy, linttl_len, linttl_w);
 
-    // 5V buck converter (23 x 18 mm) centered at X = 91 mm (spans X = 77..105 mm)
-    dropin_cradle(wall + 91.0, bay2_cy, buck_len, buck_w);
+    // 5V buck converter (17 x 12 mm) centered at X = 82 mm (cradle spans X = 70.8..93.2 mm)
+    dropin_cradle(wall + 82.0, bay2_cy, buck_len, buck_w);
 
     // Solid vertical zip-tie anchor pillar right beside the 8 mm main cable port
-    // (Wrap a zip tie horizontally around this sturdy 6 x 6 mm pillar + the 3 car wires!)
-    translate([wall + inner_len - 11.0, bay2_cy - 10.5, floor_t])
+    translate([wall + inner_len - 12.0, bay2_cy - 8.5, floor_t])
         cylinder(d = 6.0, h = 12.0);
 }
 
