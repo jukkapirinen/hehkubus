@@ -301,13 +301,36 @@ module flat_lid() {
             // 4x internal corner M3 bosses flush with lid skirt rim (mate directly onto base bosses)
             corner_bosses(lid_total_h);
 
-            // Inner 2.0 mm overlapping alignment lip (0.35 mm play all around -> locks lid cleanly!)
-            translate([wall + fit_tol, wall + fit_tol, lid_t]) {
+            // Inner alignment lip: fused solidly to outer skirt below lid_total_h (ZERO gap!),
+            // then steps inward by fit_tol (0.35 mm play) for the 2.0 mm tongue that enters the base!
+            // 1) Solid fused backing rib (z = lid_t .. lid_total_h)
+            translate([wall - 0.2, wall - 0.2, lid_t]) {
                 difference() {
-                    linear_extrude(height = lid_skirt_h + lip_overlap, convexity = 10)
+                    linear_extrude(height = lid_skirt_h, convexity = 10)
+                        rounded_rect(inner_len + 0.4, inner_w + 0.4, max(1.2, corner_r - wall + 0.2));
+                    translate([0.2 + fit_tol + lip_t, 0.2 + fit_tol + lip_t, -0.1])
+                        linear_extrude(height = lid_skirt_h + 0.2, convexity = 10)
+                            rounded_rect(
+                                inner_len - 2 * (fit_tol + lip_t),
+                                inner_w - 2 * (fit_tol + lip_t),
+                                max(1.0, corner_r - wall - lip_t)
+                            );
+                    for (cx = [-0.5, inner_len + 0.4 - corner_clear - fit_tol - 0.2],
+                         cy = [-0.5, inner_w + 0.4 - corner_clear - fit_tol - 0.2]) {
+                        translate([cx, cy, -0.1])
+                            cube([corner_clear + fit_tol + 0.7, corner_clear + fit_tol + 0.7, lid_skirt_h + 0.2]);
+                    }
+                    translate([inner_len + 0.4 - (0.2 + fit_tol + lip_t) - 0.5, -0.5, -0.1])
+                        cube([fit_tol + lip_t + 1.2, lid_cable_y - (wall - 0.2) + main_cable_d / 2 + 2.5, lid_skirt_h + 0.2]);
+                }
+            }
+            // 2) Inset 2.0 mm alignment tongue (z = lid_total_h - 0.2 .. lid_total_h + lip_overlap)
+            translate([wall + fit_tol, wall + fit_tol, lid_total_h - 0.2]) {
+                difference() {
+                    linear_extrude(height = lip_overlap + 0.2, convexity = 10)
                         rounded_rect(inner_len - 2 * fit_tol, inner_w - 2 * fit_tol, max(1.2, corner_r - wall));
                     translate([lip_t, lip_t, -0.1])
-                        linear_extrude(height = lid_skirt_h + lip_overlap + 0.2, convexity = 10)
+                        linear_extrude(height = lip_overlap + 0.4, convexity = 10)
                             rounded_rect(
                                 inner_len - 2 * (fit_tol + lip_t),
                                 inner_w - 2 * (fit_tol + lip_t),
@@ -317,11 +340,11 @@ module flat_lid() {
                     for (cx = [-0.5, inner_len - 2 * fit_tol - corner_clear],
                          cy = [-0.5, inner_w - 2 * fit_tol - corner_clear]) {
                         translate([cx, cy, -0.1])
-                            cube([corner_clear + 0.5, corner_clear + 0.5, lid_skirt_h + lip_overlap + 0.2]);
+                            cube([corner_clear + 0.5, corner_clear + 0.5, lip_overlap + 0.4]);
                     }
                     // Clear the 8 mm cable port cleanly all the way to the adjacent corner cutout (zero slivers!)
                     translate([inner_len - 2 * fit_tol - lip_t - 0.5, -0.5, -0.1])
-                        cube([lip_t + 1.0, lid_cable_y - (wall + fit_tol) + main_cable_d / 2 + 2.5, lid_skirt_h + lip_overlap + 0.2]);
+                        cube([lip_t + 1.0, lid_cable_y - (wall + fit_tol) + main_cable_d / 2 + 2.5, lip_overlap + 0.4]);
                 }
             }
         }
