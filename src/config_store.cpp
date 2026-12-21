@@ -36,6 +36,61 @@ String htmlEscape(const String& in) {
     return out;
 }
 
+String jsonEscape(const String& in) {
+    String out;
+    out.reserve(in.length() + 8);
+    for (size_t i = 0; i < in.length(); ++i) {
+        const char c = in[i];
+        if (c == '"' || c == '\\') out += '\\';
+        if (c >= 0x20) out += c;
+    }
+    return out;
+}
+
+bool extractJsonField(const String& json, const char* key, String& out) {
+    const String pat = String("\"") + key + "\"";
+    int idx = json.indexOf(pat);
+    if (idx < 0) return false;
+    idx = json.indexOf(':', idx + pat.length());
+    if (idx < 0) return false;
+    ++idx;
+    while (idx < static_cast<int>(json.length()) && (json[idx] == ' ' || json[idx] == '\t' || json[idx] == '\r' || json[idx] == '\n')) {
+        ++idx;
+    }
+    if (idx >= static_cast<int>(json.length()) || json[idx] != '"') return false;
+    ++idx;
+    out = "";
+    while (idx < static_cast<int>(json.length())) {
+        const char c = json[idx++];
+        if (c == '\\' && idx < static_cast<int>(json.length())) {
+            out += json[idx++];
+        } else if (c == '"') {
+            return true;
+        } else {
+            out += c;
+        }
+    }
+    return false;
+}
+
+String buildConfigJson(const RuntimeConfig& cfg) {
+    String j = "{\n";
+    j += "  \"device_id\": \"" + jsonEscape(cfg.deviceId) + "\",\n";
+    j += "  \"wifi_ssid\": \"" + jsonEscape(cfg.wifiSsid) + "\",\n";
+    j += "  \"wifi_pass\": \"" + jsonEscape(cfg.wifiPass) + "\",\n";
+    j += "  \"ha_url\": \"" + jsonEscape(cfg.haUrl) + "\",\n";
+    j += "  \"ha_token\": \"" + jsonEscape(cfg.haBearerToken) + "\",\n";
+    j += "  \"ha_webhook\": \"" + jsonEscape(cfg.haWebhookId) + "\",\n";
+    j += "  \"phone\": \"" + jsonEscape(cfg.allowedPhone) + "\",\n";
+    j += "  \"apn\": \"" + jsonEscape(cfg.gprsApn) + "\",\n";
+    j += "  \"heat_min\": \"" + String(cfg.defaultHeatMin) + "\",\n";
+    j += "  \"ota_channel\": \"" + jsonEscape(cfg.otaChannel) + "\",\n";
+    j += "  \"ota_url\": \"" + jsonEscape(cfg.otaBaseUrl) + "\",\n";
+    j += "  \"ota_token\": \"" + jsonEscape(cfg.otaToken) + "\"\n";
+    j += "}\n";
+    return j;
+}
+
 }  // namespace
 
 void ConfigStore::load(RuntimeConfig& out) {
@@ -217,8 +272,47 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         addField("OTA Manifest Base URL (GitLab Releases/Pages)", "ota_url", cfg.otaBaseUrl);
         addField("OTA Token (private repo only; blank to keep)", "ota_tok", "", "password");
 
-        html += "<button type='submit'>Save & Reboot</button></form></body></html>";
+        html += "<button type='submit'>Save & Reboot</button></form>";
+        html += "<hr style='border-color:#333;margin:20px 0'>";
+        html += "<h3>Backup / Clone Config (JSON)</h3>";
+        html += "<a href='/export' style='display:block;text-align:center;padding:10px;background:#2b6cb0;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold'>Export hehkubus-config.json</a>";
+        html += "<form method='POST' action='/import' style='margin-top:12px'>";
+        html += "<label>Paste JSON to Import<textarea name='json' rows='6' style='width:100%;padding:8px;margin-top:4px;box-sizing:border-box;background:#222;color:#fff;border:1px solid #444;border-radius:6px' placeholder='{\"device_id\":\"hehkubus\",...}'></textarea></label>";
+        html += "<button type='submit' style='background:#2f855a'>Import JSON & Reboot</button></form></body></html>";
         server.send(200, "text/html", html);
+    });
+
+    server.on("/export", HTTP_GET, [&]() {
+        server.sendHeader("Content-Disposition", "attachment; filename=\"hehkubus-config.json\"");
+        server.send(200, "application/json", buildConfigJson(cfg));
+    });
+
+    server.on("/import", HTTP_POST, [&]() {
+        const String body = server.hasArg("json") ? server.arg("json") : server.arg("plain");
+        if (body.length() < 2) {
+            server.send(400, "text/html", "<h3>Empty JSON payload</h3><a href='/'>Back</a>");
+            return;
+        }
+        String v;
+        if (extractJsonField(body, "device_id", v) && v.length() > 0) cfg.deviceId = v;
+        if (extractJsonField(body, "wifi_ssid", v)) cfg.wifiSsid = v;
+        if (extractJsonField(body, "wifi_pass", v) && v.length() > 0) cfg.wifiPass = v;
+        if (extractJsonField(body, "ha_url", v)) cfg.haUrl = v;
+        if (extractJsonField(body, "ha_token", v) && v.length() > 0) cfg.haBearerToken = v;
+        if (extractJsonField(body, "ha_webhook", v) && v.length() > 0) cfg.haWebhookId = v;
+        if (extractJsonField(body, "phone", v)) cfg.allowedPhone = v;
+        if (extractJsonField(body, "apn", v) && v.length() > 0) cfg.gprsApn = v;
+        if (extractJsonField(body, "heat_min", v)) {
+            const int m = v.toInt();
+            if (m >= 5 && m <= 60) cfg.defaultHeatMin = static_cast<uint8_t>(m);
+        }
+        if (extractJsonField(body, "ota_channel", v) && ota::isValidChannel(v.c_str())) cfg.otaChannel = v;
+        if (extractJsonField(body, "ota_url", v)) cfg.otaBaseUrl = v;
+        if (extractJsonField(body, "ota_token", v) && v.length() > 0) cfg.otaToken = v;
+
+        save(cfg);
+        server.send(200, "text/html", "<h2>Config Imported! Rebooting HehkuBus...</h2>");
+        saved = true;
     });
 
     server.on("/save", HTTP_POST, [&]() {

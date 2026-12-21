@@ -437,8 +437,22 @@ void setup() {
     sim808.configure(runtimeCfg.allowedPhone.c_str(), runtimeCfg.gprsApn.c_str());
     netClient.configure(runtimeCfg.wifiSsid.c_str(), runtimeCfg.wifiPass.c_str(),
                         runtimeCfg.haUrl.c_str(), runtimeCfg.haBearerToken.c_str(),
-                        runtimeCfg.haWebhookId.c_str());
+                        runtimeCfg.haWebhookId.c_str(), runtimeCfg.deviceId.c_str());
     netClient.setWifiEnabled(runtimeCfg.wifiEnabled);
+
+    // Deliberate physical entry to Setup AP portal: hold trigger/BOOT button for 3s at power-on
+    if (digitalRead(config::PIN_TRIGGER) == LOW) {
+        const uint32_t holdStart = millis();
+        while (digitalRead(config::PIN_TRIGGER) == LOW && (millis() - holdStart) < 3000UL) {
+            delay(20);
+        }
+        if (digitalRead(config::PIN_TRIGGER) == LOW) {
+            Serial.println("[BOOT] Setup button held 3s -> launching HehkuBus-Setup AP portal!");
+            ledAdapter.setHeatLed(true);
+            configStore.runSetupPortal(runtimeCfg, 300000UL);
+            ledAdapter.setHeatLed(false);
+        }
+    }
 
     wbusBus.begin();
     sim808.setCallCallback(onWhitelistedCall);
