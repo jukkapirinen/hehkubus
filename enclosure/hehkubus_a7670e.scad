@@ -9,10 +9,10 @@
 //  - 4x internal corner M3 captive hex-nut traps (support-free 45-deg ceiling)
 //  - Default height fits LILYGO T-A7670E/G R2 WITH 18650 battery holder
 //    (toggle slim_no_battery_holder = true if you desolder the holder later)
-//  - Raised internal zip-tie tie-down loops flanking LINTTL3, 5V buck & cable
-//    (short 4.5 mm bridges, 2.4 mm thin -> super easy to thread!)
-//  - Single clean 8 mm drop-in cable port (+12V, GND, W-Bus); antennas tape
-//    inside the flat PETG lid
+//  - Snug 2.4 mm-thick drop-in cradle pockets for LINTTL3 & 5V buck (no fragile
+//    loops; boards drop straight in + lid EVA foam keeps them rattle-free)
+//  - Single clean 8 mm drop-in cable port (+12V, GND, W-Bus) with a solid
+//    vertical zip-tie anchor pillar; antennas tape inside the flat PETG lid
 //  - Clean pill-shaped long-side USB-C cutout & side vents
 //  - Prints 100% support-free in PETG / ABS / ASA (do NOT use PLA in a car!)
 // =============================================================================
@@ -48,11 +48,20 @@ pcb_w = 33.07;
 m2_dx = 105.56;
 m2_dy = 27.71;
 
+// Bay 2 drop-in cradle pocket sizes (add ~0.6 mm print clearance automatically)
+linttl_len = 55.0;
+linttl_w = 25.0;
+buck_len = 23.0;       // Fits standard MP1584EN / mini 5V buck (22 x 17 mm)
+buck_w = 18.0;
+pocket_tol = 0.6;
+pocket_wall = 2.4;
+pocket_h = 8.5;
+
 inner_len = 126.0;     // Clears internal corner M3 bosses at both ends
 bay1_w = 35.0;         // Y = 0..35.0 mm (PCB sits flush near Y=0 for long-side USB-C)
 divider_t = 2.0;
-bay2_w = 35.0;         // Y = 37.0..72.0 mm (LINTTL3 55x25 + flanking zip-tie loops)
-inner_w = bay1_w + divider_t + bay2_w;   // 72.0 mm
+bay2_w = 33.0;         // Y = 37.0..70.0 mm (LINTTL3 & 5V buck drop-in cradles)
+inner_w = bay1_w + divider_t + bay2_w;   // 70.0 mm
 
 standoff_h = slim_no_battery_holder ? 3.5 : 13.5;
 inner_h = slim_no_battery_holder ? 15.5 : 25.5;
@@ -136,18 +145,29 @@ module stadium_slot_y(len, h, depth) {
         }
 }
 
-// Short, easy-to-thread raised zip-tie bridge loop sitting ON TOP of solid floor.
-// Tunnel runs along Y (just 2.6 mm deep!) with a 4.5 mm wide x 2.2 mm high opening
-// along X so you loop a zip tie through Loop A -> over board -> through Loop B!
-module ziptie_loop(cx, cy, span_x = 4.5, open_h = 2.2, leg_x = 2.0, depth_y = 2.6, top_t = 1.8) {
-    total_x = span_x + 2 * leg_x;
-    total_h = open_h + top_t;
+// Drop-in cradle pocket sitting on the solid flat floor (open short ends for wires/terminals)
+module dropin_cradle(cx, cy, pcb_l, pcb_w, rail_h = 2.5) {
+    in_l = pcb_l + pocket_tol;
+    in_w = pcb_w + pocket_tol;
+    out_l = in_l + 2 * pocket_wall;
+    out_w = in_w + 2 * pocket_wall;
+    end_opening_w = in_w - 6.0;   // Leaves 3 mm corner stops on each end while opening terminals/wires
+
     translate([cx, cy, floor_t]) {
+        // Outer cradle walls with open short-end cutouts
         difference() {
-            translate([-total_x / 2, -depth_y / 2, 0])
-                cube([total_x, depth_y, total_h]);
-            translate([-span_x / 2, -depth_y / 2 - 0.2, -0.1])
-                cube([span_x, depth_y + 0.4, open_h + 0.1]);
+            translate([-out_l / 2, -out_w / 2, 0])
+                cube([out_l, out_w, pocket_h]);
+            translate([-in_l / 2, -in_w / 2, -0.1])
+                cube([in_l, in_w, pocket_h + 0.2]);
+            // Open both short ends above rail_h so screw terminals & wires pass straight out
+            translate([-out_l / 2 - 0.5, -end_opening_w / 2, rail_h])
+                cube([out_l + 1.0, end_opening_w, pocket_h]);
+        }
+        // Two 2.5 mm support rails so underside solder pins stay clear of floor
+        for (ry = [-in_w / 2 + 2.5, in_w / 2 - 2.5]) {
+            translate([-in_l / 2, ry - 1.2, 0])
+                cube([in_l, 2.4, rail_h]);
         }
     }
 }
@@ -247,31 +267,17 @@ module base_shell() {
         }
     }
 
-    // Low 2.0 mm support rails in Bay 2 so LINTTL3 & buck solder joints stay clear of floor
-    for (ry = [-9.0, 9.0]) {
-        translate([wall + 14.0, bay2_cy + ry - 1.0, floor_t])
-            cube([52.0, 2.0, 2.0]);
-    }
-    for (ry = [-6.0, 6.0]) {
-        translate([wall + 76.0, bay2_cy + ry - 1.0, floor_t])
-            cube([26.0, 2.0, 2.0]);
-    }
+    // Snug drop-in cradle pockets in Bay 2 (100% solid bottom, zero fragile loops!)
+    // LINTTL3 (55 x 25 mm) centered at X = 42 mm (spans X = 12..72 mm)
+    dropin_cradle(wall + 42.0, bay2_cy, linttl_len, linttl_w);
 
-    // Flanking zip-tie tie-down loops in Bay 2 (100% solid bottom, 2.6 mm thin = easy to thread!)
-    // LINTTL3 (55 x 25 mm): 2 pairs of loops right outside its +/-12.5 mm edges
-    for (lx = [wall + 26.0, wall + 54.0], sy = [-14.8, 14.8]) {
-        ziptie_loop(lx, bay2_cy + sy);
-    }
+    // 5V buck converter (23 x 18 mm) centered at X = 91 mm (spans X = 77..105 mm)
+    dropin_cradle(wall + 91.0, bay2_cy, buck_len, buck_w);
 
-    // 5V buck converter (22 x 17 mm): 1 pair of loops right outside its +/-8.5 mm edges
-    for (sy = [-11.5, 11.5]) {
-        ziptie_loop(wall + 89.0, bay2_cy + sy);
-    }
-
-    // Cable strain relief right inside the 8 mm main cable port (flanks the harness)
-    for (sy = [-7.5, 7.5]) {
-        ziptie_loop(wall + inner_len - 8.5, bay2_cy + sy);
-    }
+    // Solid vertical zip-tie anchor pillar right beside the 8 mm main cable port
+    // (Wrap a zip tie horizontally around this sturdy 6 x 6 mm pillar + the 3 car wires!)
+    translate([wall + inner_len - 11.0, bay2_cy - 10.5, floor_t])
+        cylinder(d = 6.0, h = 12.0);
 }
 
 // =============================================================================
