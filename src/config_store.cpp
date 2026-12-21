@@ -238,6 +238,7 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         html += "body{font-family:sans-serif;max-width:460px;margin:16px auto;padding:0 12px;background:#111;color:#eee}";
         html += "label{display:block;margin-top:10px;font-size:14px;color:#aaa}";
         html += "input,select{width:100%;padding:8px;margin-top:4px;box-sizing:border-box;background:#222;color:#fff;border:1px solid #444;border-radius:6px}";
+        html += ".pw{display:flex;gap:6px;align-items:center}.pw input{flex:1}.eye{width:auto;margin-top:4px;padding:8px 10px;background:#333;font-size:14px}";
         html += "button{margin-top:18px;width:100%;padding:12px;background:#ff7a18;color:#fff;border:0;border-radius:8px;font-size:16px;font-weight:bold}";
         html += "</style></head><body><h2>HehkuBus Setup (v";
         html += config::FW_VERSION;
@@ -246,13 +247,25 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         auto addField = [&](const char* label, const char* name, const String& val, const char* type = "text") {
             html += "<label>";
             html += label;
-            html += "<input type='";
-            html += type;
-            html += "' name='";
-            html += name;
-            html += "' value='";
-            html += htmlEscape(val);
-            html += "'></label>";
+            if (strcmp(type, "password") == 0) {
+                html += "<div class='pw'><input id='f_";
+                html += name;
+                html += "' type='password' name='";
+                html += name;
+                html += "' value='";
+                html += htmlEscape(val);
+                html += "'><button type='button' class='eye' onclick=\"var e=document.getElementById('f_";
+                html += name;
+                html += "');e.type=e.type==='password'?'text':'password'\">Show</button></div></label>";
+            } else {
+                html += "<input type='";
+                html += type;
+                html += "' name='";
+                html += name;
+                html += "' value='";
+                html += htmlEscape(val);
+                html += "'></label>";
+            }
         };
 
         addField("Device ID (multi-car slug, e.g. hehkubus / caddy)", "dev_id", cfg.deviceId);
