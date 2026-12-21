@@ -337,7 +337,7 @@ void handleSerialCommand(String cmd) {
                 sim808.configure(runtimeCfg.allowedPhone.c_str(), runtimeCfg.gprsApn.c_str());
                 netClient.configure(runtimeCfg.wifiSsid.c_str(), runtimeCfg.wifiPass.c_str(),
                                     runtimeCfg.haUrl.c_str(), runtimeCfg.haBearerToken.c_str(),
-                                    runtimeCfg.haWebhookId.c_str());
+                                    runtimeCfg.haWebhookId.c_str(), runtimeCfg.deviceId.c_str());
                 netClient.setWifiEnabled(runtimeCfg.wifiEnabled);
             } else {
                 Serial.printf("[CFG] Unknown key '%s' (type 'cfg' to see keys)\n", k.c_str());
