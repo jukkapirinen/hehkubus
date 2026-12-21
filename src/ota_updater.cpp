@@ -86,35 +86,41 @@ bool checkAndApplyOverWifi(const RuntimeConfig& cfg,
     ota::buildManifestUrl(cfg.otaBaseUrl.c_str(), channel, targetBoardName(), manifestUrl, sizeof(manifestUrl));
     Serial.printf("[OTA] Checking %s (current v%s)...\n", manifestUrl, config::FW_VERSION);
 
-    NetworkClientSecure client;
-    client.setInsecure();
-    client.setTimeout(20000);
-
-    HTTPClient http;
-    http.setTimeout(20000);
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-    if (!http.begin(client, manifestUrl)) {
-        Serial.println("[OTA] http.begin() failed for manifest.");
-        return false;
-    }
-    addOptionalGitlabAuth(http, cfg);
-
-    const int code = http.GET();
-    if (code != 200) {
-        Serial.printf("[OTA] Manifest HTTP %d\n", code);
-        http.end();
-        return false;
-    }
-    const String body = http.getString();
-    http.end();
-
     ota::Manifest m;
-    if (!ota::parseManifestJson(body.c_str(), m)) {
-        Serial.println("[OTA] Invalid manifest JSON.");
-        return false;
-    }
+    {
+        NetworkClientSecure client;
+        client.setInsecure();
+        client.setTimeout(20000);
 
-    Serial.printf("[OTA] Latest on '%s': v%s | URL: %s\n", channel, m.version, m.url);
+        HTTPClient http;
+        http.setTimeout(20000);
+        http.setReuse(false);
+        http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+        if (!http.begin(client, manifestUrl)) {
+            Serial.println("[OTA] http.begin() failed for manifest.");
+            return false;
+        }
+        addOptionalGitlabAuth(http, cfg);
+
+        const int code = http.GET();
+        if (code != 200) {
+            Serial.printf("[OTA] Manifest HTTP %d (%s)\n", code, http.errorToString(code).c_str());
+            http.end();
+            return false;
+        }
+        const String body = http.getString();
+        http.end();
+
+        if (!ota::parseManifestJson(body.c_str(), m)) {
+            Serial.println("[OTA] Invalid manifest JSON.");
+            return false;
+        }
+    }
+    // First TLS context is now freed before opening the firmware download TLS session!
+    delay(100);
+
+    Serial.printf("[OTA] Latest on '%s': v%s (free heap=%u) | URL: %s\n",
+                  channel, m.version, static_cast<unsigned>(ESP.getFreeHeap()), m.url);
     if (!force && !ota::isUpdateAvailable(config::FW_VERSION, m.version)) {
         Serial.println("[OTA] Already running latest version.");
         return false;
@@ -127,7 +133,8 @@ bool checkAndApplyOverWifi(const RuntimeConfig& cfg,
 
     HTTPClient dl;
     dl.setTimeout(30000);
-    dl.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    dl.setReuse(false);
+    dl.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
     if (!dl.begin(dlClient, m.url)) {
         Serial.println("[OTA] http.begin() failed for firmware binary.");
         return false;
@@ -136,7 +143,7 @@ bool checkAndApplyOverWifi(const RuntimeConfig& cfg,
 
     const int dlCode = dl.GET();
     if (dlCode != 200) {
-        Serial.printf("[OTA] Firmware download HTTP %d\n", dlCode);
+        Serial.printf("[OTA] Firmware download HTTP %d (%s)\n", dlCode, dl.errorToString(dlCode).c_str());
         dl.end();
         return false;
     }
