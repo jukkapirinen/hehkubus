@@ -9,9 +9,9 @@
 //  - Default height fits LILYGO T-A7670E/G WITH 18650 battery holder installed
 //    (toggle slim_no_battery_holder = true if you desolder the holder later)
 //  - Flush-recessed zip-tie mounts for LINTTL3 (55 x 25 mm) & 5V buck
-//  - Split-seam circular cable & u.FL coax ports (drop wires in before closing;
-//    closes into clean round ports with internal zip-tie strain relief)
-//  - Subtle pill-shaped side vent slots + beveled top/bottom edges
+//  - Single clean circular cable port for the 3 car wires (+12V, GND, W-Bus)
+//    with internal zip-tie strain relief (antennas mount cleanly inside the lid)
+//  - Recessed USB-C debug/programming port + subtle side vents + beveled edges
 //  - Prints 100% support-free in PETG / ABS / ASA (do NOT use PLA in a car!)
 // =============================================================================
 
@@ -63,9 +63,8 @@ boss_d = 9.0;
 boss_inset = 5.6;      // Distance from outer walls to M3 center (fully inside box!)
 bridge_layer = 0.2;    // Single-layer sacrificial bridge for support-free printing
 
-// Split-seam circular ports on X=outer_len wall
-main_cable_d = 9.0;    // Clean round port for +12V, GND, W-Bus harness
-coax_cable_d = 5.0;    // Clean round port for u.FL Wi-Fi & 4G antenna coax
+// Single split-seam circular port on X=outer_len wall (+12V, GND, W-Bus harness)
+main_cable_d = 8.0;    // Clean round port sized for 3-wire automotive harness
 
 $fn = 40;
 
@@ -219,21 +218,13 @@ module base_shell() {
                 stadium_slot_x(13.0, 7.2, 1.0);
         }
 
-        // Split-seam circular cable exit port (bottom half in base, top half in lid)
-        // Gives a clean round factory look while allowing pre-wired JSTs to drop in!
+        // Split-seam circular cable exit port for +12V, GND, W-Bus (only external cable hole)
         translate([outer_len - wall - 0.5, bay2_cy, base_h - main_cable_d / 2 + 1.0])
             rotate([0, 90, 0])
                 cylinder(d = main_cable_d, h = wall + 1.0);
-        // Open top clearance above semicircle so wires drop straight in
+        // Open top clearance above semicircle so pre-wired harness drops straight in
         translate([outer_len - wall - 0.5, bay2_cy - main_cable_d / 2, base_h - main_cable_d / 2 + 1.0])
             cube([wall + 1.0, main_cable_d, main_cable_d]);
-
-        // Split-seam circular coax port for u.FL Wi-Fi & 4G antenna leads
-        translate([outer_len - wall - 0.5, pcb_cy, base_h - coax_cable_d / 2 + 0.5])
-            rotate([0, 90, 0])
-                cylinder(d = coax_cable_d, h = wall + 1.0);
-        translate([outer_len - wall - 0.5, pcb_cy - coax_cable_d / 2, base_h - coax_cable_d / 2 + 0.5])
-            cube([wall + 1.0, coax_cable_d, coax_cable_d]);
 
         // Subtle pill-shaped ventilation slots on the Bay 2 outer wall (Y = outer_w)
         if (enable_vents) {
@@ -309,9 +300,9 @@ module flat_lid() {
                         translate([pt[0] - (wall + fit_tol), pt[1] - (wall + fit_tol), -0.1])
                             cylinder(d = boss_d + 1.2, h = lip_h + 0.2);
                     }
-                    // Clear the cable & coax exit ports on X=outer_len edge
-                    translate([inner_len - 2 * fit_tol - lip_t - 0.5, -0.5, -0.1])
-                        cube([lip_t + 1.0, inner_w + 1.0, lip_h + 0.2]);
+                    // Clear only the single main cable port on X=outer_len edge
+                    translate([inner_len - 2 * fit_tol - lip_t - 0.5, bay2_cy - (wall + fit_tol) - main_cable_d / 2 - 1.0, -0.1])
+                        cube([lip_t + 1.0, main_cable_d + 2.0, lip_h + 0.2]);
                 }
             }
         }
