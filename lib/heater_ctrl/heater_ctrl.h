@@ -32,6 +32,7 @@ public:
     virtual ~IHaClient() = default;
     virtual bool pollHomeAssistant(const ha::Telemetry& t, ha::Reply& outReply) = 0;
     virtual bool pushTelemetry(const ha::Telemetry& t) = 0;
+    virtual void onOtaRequested(const char* channel) { (void)channel; }
 };
 
 class ISmsReply {

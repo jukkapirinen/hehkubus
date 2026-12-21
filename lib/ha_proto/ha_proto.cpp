@@ -160,10 +160,21 @@ Reply parseReplyJson(const char* json, uint8_t defaultDurationMin, uint32_t defa
         r.cmd = Command::Start;
     } else if (equalsIgnoreCase(cmdStr, "stop")) {
         r.cmd = Command::Stop;
+    } else if (equalsIgnoreCase(cmdStr, "ota")) {
+        r.cmd = Command::Ota;
     } else if (equalsIgnoreCase(cmdStr, "none") || equalsIgnoreCase(cmdStr, "idle")) {
         r.cmd = Command::None;
     } else {
         return r;
+    }
+
+    char chStr[16] = {0};
+    if (extractJsonString(findJsonKeyValue(json, "ota_channel"), chStr, sizeof(chStr))) {
+        if (equalsIgnoreCase(chStr, "test")) {
+            snprintf(r.otaChannel, sizeof(r.otaChannel), "test");
+        } else if (equalsIgnoreCase(chStr, "main") || equalsIgnoreCase(chStr, "prod")) {
+            snprintf(r.otaChannel, sizeof(r.otaChannel), "main");
+        }
     }
 
     long dur = 0;

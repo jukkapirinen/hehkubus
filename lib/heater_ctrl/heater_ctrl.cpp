@@ -83,6 +83,8 @@ void HeaterController::pollHaAndAct(const char* wakeReason, uint32_t nowMs) {
     } else if (reply.cmd == ha::Command::Stop && _heatingActive) {
         endHeating(true);
         _ha.pushTelemetry(collectTelemetry("state_change"));
+    } else if (reply.cmd == ha::Command::Ota && !_heatingActive) {
+        _ha.onOtaRequested(reply.otaChannel[0] != '\0' ? reply.otaChannel : nullptr);
     }
 }
 

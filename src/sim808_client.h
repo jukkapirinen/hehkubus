@@ -20,6 +20,10 @@ public:
     // Register callbacks for whitelisted incoming calls (0 EUR wake) and SMS commands
     void setCallCallback(CallCallback cb) { _onCall = cb; }
     void setSmsCallback(SmsCallback cb) { _onSms = cb; }
+    void configure(const char* allowedPhone, const char* apn) {
+        _allowedPhone = allowedPhone;
+        _apn = apn;
+    }
 
     // Initialize UART0 and configure SIM808 (+CLIP, text-mode SMS, live +CMT push, CSCLK=1)
     bool begin();
