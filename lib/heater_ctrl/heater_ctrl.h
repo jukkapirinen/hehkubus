@@ -13,6 +13,7 @@ struct Config {
     uint32_t extStopGraceMs = 15000;
     uint8_t defaultHeatMin = 30;
     uint32_t defaultSleepSec = 3600;
+    const char* fwVersion = "dev";
 };
 
 class IWbus {

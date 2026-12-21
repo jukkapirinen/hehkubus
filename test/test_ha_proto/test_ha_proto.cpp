@@ -15,6 +15,7 @@ void test_build_telemetry_json_with_coolant() {
     t.rssi = -65;
     t.netType = "wifi";
     t.wakeReason = "timer";
+    t.fwVersion = "test-1234567";
 
     char buf[256];
     const size_t len = ha::buildTelemetryJson(t, buf, sizeof(buf));
@@ -24,6 +25,7 @@ void test_build_telemetry_json_with_coolant() {
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"flame\":true"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"heating\":true"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"net\":\"wifi\""));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"fw\":\"test-1234567\""));
 }
 
 void test_build_telemetry_json_null_coolant() {
