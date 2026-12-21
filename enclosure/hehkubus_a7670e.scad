@@ -110,26 +110,26 @@ module beveled_box(l, w, h, r, bev_bottom = true, bev_top = false) {
     hull() {
         if (bev_bottom) {
             translate([bevel, bevel, 0])
-                linear_extrude(height = 0.01)
+                linear_extrude(height = 0.1, convexity = 10)
                     rounded_rect(l - 2 * bevel, w - 2 * bevel, max(1.0, r - bevel));
             translate([0, 0, bevel])
-                linear_extrude(height = 0.01)
+                linear_extrude(height = 0.1, convexity = 10)
                     rounded_rect(l, w, r);
         } else {
-            linear_extrude(height = 0.01)
+            linear_extrude(height = 0.1, convexity = 10)
                 rounded_rect(l, w, r);
         }
 
         if (bev_top) {
-            translate([0, 0, h - bevel])
-                linear_extrude(height = 0.01)
+            translate([0, 0, h - bevel - 0.1])
+                linear_extrude(height = 0.1, convexity = 10)
                     rounded_rect(l, w, r);
-            translate([bevel, bevel, h - 0.01])
-                linear_extrude(height = 0.01)
+            translate([bevel, bevel, h - 0.1])
+                linear_extrude(height = 0.1, convexity = 10)
                     rounded_rect(l - 2 * bevel, w - 2 * bevel, max(1.0, r - bevel));
         } else {
-            translate([0, 0, h - 0.01])
-                linear_extrude(height = 0.01)
+            translate([0, 0, h - 0.1])
+                linear_extrude(height = 0.1, convexity = 10)
                     rounded_rect(l, w, r);
         }
     }
@@ -197,28 +197,29 @@ module base_shell() {
     pcb_cx = pcb_x0 + pcb_len / 2;
     pcb_cy = wall + 0.8 + pcb_w / 2;
     bay2_cy = wall + bay1_w + divider_t + bay2_w / 2;
+    nut_corner_d = (2 * m3_nut_af) / sqrt(3);
+    taper_h = (nut_corner_d - m3_hole_d) / 2;
 
     difference() {
         union() {
+            // Outer hollow shell
             difference() {
                 beveled_box(outer_len, outer_w, base_h, corner_r, bev_bottom = true, bev_top = false);
                 translate([wall, wall, floor_t])
-                    linear_extrude(height = base_h)
+                    linear_extrude(height = base_h + 1.0, convexity = 10)
                         rounded_rect(inner_len, inner_w, max(1.5, corner_r - wall));
             }
             corner_bosses(base_h);
         }
 
         // Captive M3 hex-nut traps with 45-deg self-supporting ceiling
-        nut_corner_d = (2 * m3_nut_af) / sqrt(3);
-        taper_h = (nut_corner_d - m3_hole_d) / 2;
         for (pt = boss_pts) {
             translate([pt[0], pt[1], -0.1])
                 hex_prism(m3_nut_af, m3_nut_h + 0.1);
-            translate([pt[0], pt[1], m3_nut_h - 0.01])
-                cylinder(d1 = nut_corner_d, d2 = m3_hole_d, h = taper_h + 0.02);
+            translate([pt[0], pt[1], m3_nut_h - 0.05])
+                cylinder(d1 = nut_corner_d, d2 = m3_hole_d, h = taper_h + 0.1);
             translate([pt[0], pt[1], m3_nut_h + taper_h])
-                cylinder(d = m3_hole_d, h = base_h);
+                cylinder(d = m3_hole_d, h = base_h + 1.0);
         }
 
         // Clean recessed USB-C pill cutout on Y=0 LONG outer wall (T-A7670E R2)
@@ -292,7 +293,7 @@ module flat_lid() {
             difference() {
                 beveled_box(outer_len, outer_w, lid_total_h, corner_r, bev_bottom = true, bev_top = false);
                 translate([wall, wall, lid_t])
-                    linear_extrude(height = lid_skirt_h + 1.0)
+                    linear_extrude(height = lid_skirt_h + 1.0, convexity = 10)
                         rounded_rect(inner_len, inner_w, max(1.5, corner_r - wall));
             }
 
@@ -302,10 +303,10 @@ module flat_lid() {
             // Inner 2.0 mm overlapping alignment lip (0.35 mm play all around -> locks lid cleanly!)
             translate([wall + fit_tol, wall + fit_tol, lid_t]) {
                 difference() {
-                    linear_extrude(height = lid_skirt_h + lip_overlap)
+                    linear_extrude(height = lid_skirt_h + lip_overlap, convexity = 10)
                         rounded_rect(inner_len - 2 * fit_tol, inner_w - 2 * fit_tol, max(1.2, corner_r - wall));
                     translate([lip_t, lip_t, -0.1])
-                        linear_extrude(height = lid_skirt_h + lip_overlap + 0.2)
+                        linear_extrude(height = lid_skirt_h + lip_overlap + 0.2, convexity = 10)
                             rounded_rect(
                                 inner_len - 2 * (fit_tol + lip_t),
                                 inner_w - 2 * (fit_tol + lip_t),
