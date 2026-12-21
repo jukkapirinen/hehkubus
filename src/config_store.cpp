@@ -107,7 +107,7 @@ void ConfigStore::load(RuntimeConfig& out) {
     out.haWebhookId = prefs.getString("ha_hook", secrets::HA_WEBHOOK_ID);
     out.allowedPhone = prefs.getString("phone", secrets::ALLOWED_PHONE);
     out.gprsApn = prefs.getString("apn", secrets::GPRS_APN);
-    out.otaBaseUrl = prefs.getString("ota_url", "");
+    out.otaBaseUrl = prefs.getString("ota_url", secrets::OTA_BASE_URL);
     out.otaChannel = prefs.getString("ota_ch", "main");
     if (!ota::isValidChannel(out.otaChannel.c_str())) {
         out.otaChannel = "main";
