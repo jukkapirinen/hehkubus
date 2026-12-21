@@ -1,0 +1,83 @@
+stages:
+  - secret-check
+  - test
+  - build
+  - release
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  PLATFORMIO_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pio"
+
+cache:
+  key: "$CI_COMMIT_REF_SLUG-pio"
+  paths:
+    - .cache/pip
+    - .cache/pio
+
+secret-check:
+  stage: secret-check
+  image: python:3.12-slim
+  script:
+    - apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates
+    - |
+      GITLEAKS_VER="8.24.2"
+      curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VER}/gitleaks_${GITLEAKS_VER}_linux_x64.tar.gz" | tar -xz -C /tmp gitleaks
+      /tmp/gitleaks git --verbose --redact
+    - |
+      if git ls-files --error-unmatch include/secrets.h 2>/dev/null; then
+        echo "ERROR: include/secrets.h must NEVER be committed!"
+        exit 1
+      fi
+
+native-tests:
+  stage: test
+  image: python:3.12-slim
+  script:
+    - apt-get update && apt-get install -y --no-install-recommends build-essential
+    - pip install --upgrade platformio
+    - pio test -e native
+
+build-firmware:
+  stage: build
+  image: python:3.12-slim
+  script:
+    - pip install --upgrade platformio
+    - |
+      CHANNEL="test"
+      if [ "$CI_COMMIT_BRANCH" = "main" ]; then CHANNEL="main"; fi
+      FW_VER="${CHANNEL}-${CI_COMMIT_SHORT_SHA}"
+      echo "Building HehkuBus ${FW_VER} for esp32-c3 and esp32-s2-mini..."
+      PLATFORMIO_BUILD_FLAGS="-D HEHKUBUS_FW_VERSION=\\\"${FW_VER}\\\"" pio run -e esp32-c3 -e esp32-s2-mini
+      mkdir -p dist
+      for BOARD in esp32-c3 esp32-s2-mini; do
+        BIN=".pio/build/${BOARD}/firmware.bin"
+        OUT="dist/hehkubus-${CHANNEL}-${BOARD}.bin"
+        cp "$BIN" "$OUT"
+        SHA=$(sha256sum "$OUT" | awk '{print $1}')
+        PKG_BASE="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/hehkubus/ota"
+        printf '{"version":"%s","url":"%s/hehkubus-%s-%s.bin","sha256":"%s"}\n' \
+          "$FW_VER" "$PKG_BASE" "$CHANNEL" "$BOARD" "$SHA" \
+          > "dist/manifest-${CHANNEL}-${BOARD}.json"
+      done
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 30 days
+
+publish-ota:
+  stage: release
+  image: curlimages/curl:latest
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "test"'
+  script:
+    - |
+      CHANNEL="$CI_COMMIT_BRANCH"
+      PKG_BASE="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/hehkubus/${CHANNEL}"
+      for FILE in dist/*; do
+        NAME=$(basename "$FILE")
+        echo "Uploading $NAME to $PKG_BASE/$NAME ..."
+        curl --fail --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+             --upload-file "$FILE" \
+             "${PKG_BASE}/${NAME}"
+      done
+      echo "OTA Base URL for ESP32 NVS: ${PKG_BASE}"

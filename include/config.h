@@ -4,29 +4,51 @@
 
 namespace config {
 
-// W-Bus UART1 pins (ESP32-C3 -> 5V/3.3V MOSFET level shifter -> LINTTL3 / SIT1021T)
-// Verified on bench: SIT1021T uses straight-through TX->TX and RX<-RX naming.
-constexpr int PIN_WBUS_TX = 21;   // ESP32 TX -> shifter -> LINTTL3 TX
-constexpr int PIN_WBUS_RX = 20;   // ESP32 RX <- shifter <- LINTTL3 RX
-constexpr int PIN_WBUS_SLP = 10;  // ESP32 -> shifter -> LINTTL3 SLP (leave unconnected in PoC)
+// Firmware version & OTA channel defaults (overridable via build flags in CI)
+#ifndef HEHKUBUS_FW_VERSION
+#define HEHKUBUS_FW_VERSION "0.4.0"
+#endif
+constexpr const char* FW_VERSION = HEHKUBUS_FW_VERSION;
 
-// Phase 1 PoC Trigger Input (INPUT_PULLUP: short to GND = Heat ON, open = Heat OFF)
-constexpr int PIN_TRIGGER = 4;
+#if defined(ARDUINO_LOLIN_S2_MINI)
+// Desk bench-test pinout for LOLIN ESP32-S2 Mini (no SIM808/LINTTL3 required)
+constexpr int PIN_WBUS_TX = 17;
+constexpr int PIN_WBUS_RX = 18;
+constexpr int PIN_WBUS_SLP = 16;
 
-// Onboard ESP32-C3 blue status LED (active-HIGH on this board: LOW = OFF, HIGH = ON when heating)
-constexpr int PIN_STATUS_LED = 8;
-
-// SIM808 (BK-808 v2) UART0 pins (ESP32-C3 uses native USB-CDC, so UART0 is free)
-constexpr int PIN_SIM_TX = 6;     // ESP32 TX -> BK-808 PIN5 (RXD)
-constexpr int PIN_SIM_RX = 5;     // ESP32 RTC-wake RX <- BK-808 PIN4 (TXD) (GPIO 0-5 required for deep-sleep wake!)
-constexpr int PIN_SIM_SLEEP = 3;  // ESP32 -> BK-808 PIN0 (SLEEP / DTR) (non-strapping RTC pin)
+constexpr int PIN_SIM_TX = 35;
+constexpr int PIN_SIM_RX = 37;
+constexpr int PIN_SIM_SLEEP = 33;
 constexpr uint32_t SIM_BAUD = 9600;
 
+constexpr int PIN_TRIGGER = 0;       // S2 Mini onboard BOOT button (active-LOW)
+constexpr int PIN_STATUS_LED = 15;   // S2 Mini onboard blue LED (active-HIGH)
+#else
+// Final soldered car pinout for ESP32-C3 SuperMini
+// W-Bus UART1 (2400 baud, 8E1) -> LINTTL3 (SIT1021T) via MOSFET level shifters
+constexpr int PIN_WBUS_TX = 21;      // ESP32 TX -> Shifter #1 TXI/TXO -> LINTTL3 TX
+constexpr int PIN_WBUS_RX = 20;      // ESP32 RX <- Shifter #1 TXI/TXO <- LINTTL3 RX
+constexpr int PIN_WBUS_SLP = 10;     // ESP32 -> Shifter #2 TXI/TXO -> LINTTL3 SLP (HIGH=active, LOW=sleep)
+
+// SIM808 (BK-808 v2) UART0 (direct 3.3V/2.8V logic, no level shifter needed)
+constexpr int PIN_SIM_TX = 6;        // ESP32 TX -> BK-808 PIN5 (RXD / R)
+constexpr int PIN_SIM_RX = 5;        // ESP32 RX <- BK-808 PIN4 (TXD / T) — RTC wake-capable (0..5)
+constexpr int PIN_SIM_SLEEP = 3;     // ESP32 -> BK-808 PIN0 (SLEEP/DTR) — non-strapping, held LOW (AT+CSCLK=0)
+constexpr uint32_t SIM_BAUD = 9600;  // Fixed via AT+IPR=9600
+
+// Optional manual trigger (active-LOW: short to GND to heat) & status LED
+constexpr int PIN_TRIGGER = 4;
+constexpr int PIN_STATUS_LED = 8;    // ESP32-C3 onboard blue LED (active-HIGH)
+#endif
+
 // Power-saving deep-sleep mode:
-//   true  = car mode (polls HA on boot, waits 30s grace window for USB debugging, then sleeps automatically;
-//           wakes on timer or Call/SMS on GPIO 5, executes, and sleeps again)
+//   true  = car mode (polls HA on boot, waits 30s grace window for USB debugging, then sleeps automatically)
 //   false = bench mode (stays awake indefinitely until 'sleep <sec>')
+#if defined(HEHKUBUS_BENCH_BOARD)
+constexpr bool AUTO_DEEP_SLEEP = false;
+#else
 constexpr bool AUTO_DEEP_SLEEP = true;
+#endif
 constexpr uint32_t BOOT_GRACE_MS = 30000;        // 30s cold-boot window for USB flashing/console
 constexpr uint32_t GPIO_WAKE_LISTEN_MS = 18000;  // Stay awake 18s on Call/SMS wake to catch +CLIP / SMS
 

@@ -20,6 +20,17 @@ input_boolean:
   hehkubus_schedule_enabled:
     name: Webasto Departure Schedule
     icon: mdi:calendar-clock
+  hehkubus_ota_update:
+    name: Webasto Trigger OTA Update (Wi-Fi)
+    icon: mdi:cloud-download
+
+input_select:
+  hehkubus_ota_channel:
+    name: Webasto OTA Channel
+    icon: mdi:source-branch
+    options:
+      - main
+      - test
 
 input_number:
   hehkubus_duration:
@@ -105,6 +116,7 @@ template:
         unique_id: hehkubus_command
         state: >-
           {% set manual = is_state('input_boolean.hehkubus_heat', 'on') %}
+          {% set ota_req = is_state('input_boolean.hehkubus_ota_update', 'on') %}
           {% set sched_on = is_state('input_boolean.hehkubus_schedule_enabled', 'on') %}
           {% set dur = states('input_number.hehkubus_duration') | int(30) %}
           {% set dep = today_at(states('input_datetime.hehkubus_departure')) %}
@@ -116,11 +128,14 @@ template:
             start
           {% elif is_state('sensor.hehkubus_webasto', 'heating') %}
             stop
+          {% elif ota_req %}
+            ota
           {% else %}
             none
           {% endif %}
         attributes:
           cmd: "{{ states('sensor.hehkubus_command') }}"
+          ota_channel: "{{ states('input_select.hehkubus_ota_channel') }}"
           duration: "{{ states('input_number.hehkubus_duration') | int(30) }}"
           last_seen: "{{ state_attr('sensor.hehkubus_webasto', 'last_seen') }}"
           rssi: "{{ state_attr('sensor.hehkubus_webasto', 'rssi') }}"

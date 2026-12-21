@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
 #include "config.h"
+#include "config_store.h"
 #if __has_include("secrets.h")
 #include "secrets.h"
 #else
@@ -9,12 +10,16 @@
 #include "ha_proto.h"
 #include "heater_ctrl.h"
 #include "net_client.h"
+#include "ota_updater.h"
 #include "power_mgr.h"
 #include "sim808_client.h"
 #include "wbus_proto.h"
 #include "wbus_transport.h"
 
 namespace {
+
+ConfigStore configStore;
+RuntimeConfig runtimeCfg;
 
 HardwareSerial SimSerial(0);
 Sim808Client sim808(SimSerial,
@@ -115,6 +120,12 @@ public:
     }
 
     bool pushTelemetry(const ha::Telemetry& t) override { return netClient.pushTelemetry(t); }
+
+    void onOtaRequested(const char* channel) override {
+        Serial.printf("[OTA] Home Assistant requested OTA (channel=%s)\n",
+                      channel ? channel : runtimeCfg.otaChannel.c_str());
+        ota_updater::checkAndApplyOverWifi(runtimeCfg, channel, false);
+    }
 };
 
 class EspSmsAdapter : public ctrl::ISmsReply {
@@ -167,9 +178,9 @@ String serialLine;
 void printBanner() {
     Serial.println();
     Serial.println("==========================================");
-    Serial.println("  HehkuBus — Phase 2 Hybrid Controller");
+    Serial.printf("  HehkuBus v%s (%s)\n", config::FW_VERSION, ota_updater::targetBoardName());
     Serial.println("==========================================");
-    Serial.printf("Wake:      %s\n", power::wakeReasonName());
+    Serial.printf("Wake:      %s | OTA: %s\n", power::wakeReasonName(), runtimeCfg.otaChannel.c_str());
     Serial.printf("W-Bus:     TX=GPIO%d RX=GPIO%d SLP=GPIO%d\n",
                   config::PIN_WBUS_TX, config::PIN_WBUS_RX, config::PIN_WBUS_SLP);
     Serial.printf("SIM808:    TX=GPIO%d RX=GPIO%d SLEEP=GPIO%d\n",
@@ -180,6 +191,7 @@ void printBanner() {
     Serial.println("W-Bus:     ping | start [min] | stop | status | sim on|off");
     Serial.println("SIM808:    gsm | gsm init | gsm net | gsm sms [msg] | gsm sleep | gsm wake | gsm at <cmd>");
     Serial.println("Phase 2:   wifi | wifi on|off | ha | sleep [sec]");
+    Serial.println("Phase 4:   cfg | set <key> <val> | cfg reset | portal | ota [main|test|force]");
     Serial.println("==========================================");
 }
 
@@ -302,6 +314,47 @@ void handleSerialCommand(String cmd) {
     } else if (cmd == "ha") {
         serialOverride = true;
         controller.pollHaAndAct("manual", millis());
+    } else if (cmd == "cfg") {
+        configStore.printMasked(runtimeCfg);
+    } else if (cmd == "cfg reset") {
+        configStore.reset(runtimeCfg);
+        sim808.configure(runtimeCfg.allowedPhone.c_str(), runtimeCfg.gprsApn.c_str());
+        netClient.configure(runtimeCfg.wifiSsid.c_str(), runtimeCfg.wifiPass.c_str(),
+                            runtimeCfg.haUrl.c_str(), runtimeCfg.haBearerToken.c_str(),
+                            runtimeCfg.haWebhookId.c_str(), runtimeCfg.deviceId.c_str());
+        netClient.setWifiEnabled(runtimeCfg.wifiEnabled);
+    } else if (cmd.startsWith("set ")) {
+        const String rest = cmd.substring(4);
+        const int sp = rest.indexOf(' ');
+        if (sp <= 0) {
+            Serial.println("[CFG] Usage: set <key> <value> (type 'cfg' to see keys)");
+        } else {
+            String k = rest.substring(0, sp);
+            String v = rest.substring(sp + 1);
+            k.trim();
+            v.trim();
+            if (configStore.setKey(runtimeCfg, k, v)) {
+                sim808.configure(runtimeCfg.allowedPhone.c_str(), runtimeCfg.gprsApn.c_str());
+                netClient.configure(runtimeCfg.wifiSsid.c_str(), runtimeCfg.wifiPass.c_str(),
+                                    runtimeCfg.haUrl.c_str(), runtimeCfg.haBearerToken.c_str(),
+                                    runtimeCfg.haWebhookId.c_str());
+                netClient.setWifiEnabled(runtimeCfg.wifiEnabled);
+            } else {
+                Serial.printf("[CFG] Unknown key '%s' (type 'cfg' to see keys)\n", k.c_str());
+            }
+        }
+    } else if (cmd == "portal") {
+        configStore.runSetupPortal(runtimeCfg);
+    } else if (cmd == "ota" || cmd.startsWith("ota ")) {
+        if (cmd == "ota force") {
+            ota_updater::checkAndApplyOverWifi(runtimeCfg, nullptr, true);
+        } else if (cmd == "ota main") {
+            ota_updater::checkAndApplyOverWifi(runtimeCfg, "main", false);
+        } else if (cmd == "ota test") {
+            ota_updater::checkAndApplyOverWifi(runtimeCfg, "test", false);
+        } else {
+            ota_updater::checkAndApplyOverWifi(runtimeCfg, nullptr, false);
+        }
     } else if (cmd == "sleep" || cmd.startsWith("sleep ")) {
         uint32_t sec = 60;
         if (cmd.startsWith("sleep ")) {
@@ -377,6 +430,15 @@ void setup() {
     pinMode(config::PIN_STATUS_LED, OUTPUT);
     ledAdapter.setHeatLed(false);
     pinMode(config::PIN_TRIGGER, INPUT_PULLUP);
+
+    // Confirm OTA slot healthy (cancels auto-rollback) & load persistent NVS settings
+    ota_updater::markBootValid();
+    configStore.load(runtimeCfg);
+    sim808.configure(runtimeCfg.allowedPhone.c_str(), runtimeCfg.gprsApn.c_str());
+    netClient.configure(runtimeCfg.wifiSsid.c_str(), runtimeCfg.wifiPass.c_str(),
+                        runtimeCfg.haUrl.c_str(), runtimeCfg.haBearerToken.c_str(),
+                        runtimeCfg.haWebhookId.c_str());
+    netClient.setWifiEnabled(runtimeCfg.wifiEnabled);
 
     wbusBus.begin();
     sim808.setCallCallback(onWhitelistedCall);

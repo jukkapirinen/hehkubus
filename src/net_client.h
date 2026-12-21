@@ -18,6 +18,19 @@ public:
     // Bench toggle: disable Home Wi-Fi to force 2G PPPoS fallback without editing secrets.h
     void setWifiEnabled(bool enabled) { _wifiEnabled = enabled; }
     bool isWifiEnabled() const { return _wifiEnabled; }
+    void configure(const char* wifiSsid,
+                   const char* wifiPass,
+                   const char* haUrl,
+                   const char* haBearerToken,
+                   const char* haWebhookId,
+                   const char* deviceId = "hehkubus") {
+        _wifiSsid = wifiSsid;
+        _wifiPass = wifiPass;
+        _haUrl = haUrl;
+        _haBearerToken = haBearerToken;
+        _haWebhookId = haWebhookId;
+        _deviceId = (deviceId != nullptr && deviceId[0] != '\0') ? deviceId : "hehkubus";
+    }
 
     // Quick bench test: try connecting to Home Wi-Fi (5s timeout), print IP & RSSI, then disconnect.
     bool testWifi();
@@ -45,5 +58,6 @@ private:
     const char* _haUrl;
     const char* _haBearerToken;
     const char* _haWebhookId;
+    const char* _deviceId = "hehkubus";
     bool _wifiEnabled = true;
 };

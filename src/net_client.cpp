@@ -152,8 +152,9 @@ bool NetClient::postTelemetryHttps(const ha::Telemetry& telemetry, ha::Reply* ou
         http.end();
     } else {
         http.end();
-        // Call 2: GET desired command from Home Assistant template sensor
-        String cmdUrl = baseUrl + "/api/states/sensor.hehkubus_command";
+        // Call 2: GET desired command from Home Assistant template sensor (supports multiple devices!)
+        const char* dev = (_deviceId != nullptr && _deviceId[0] != '\0') ? _deviceId : "hehkubus";
+        String cmdUrl = baseUrl + "/api/states/sensor." + dev + "_command";
         Serial.printf("[HA] GET %s\n", cmdUrl.c_str());
         if (!http.begin(client, cmdUrl)) {
             Serial.println("[HA] http.begin(GET) failed");

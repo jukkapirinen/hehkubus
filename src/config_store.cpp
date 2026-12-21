@@ -1,0 +1,263 @@
+#include "config_store.h"
+
+#include <Preferences.h>
+#include <WebServer.h>
+#include <WiFi.h>
+
+#include "config.h"
+#include "ota_proto.h"
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#include "secrets.h.example"
+#endif
+
+namespace {
+
+constexpr const char* NVS_NS = "hehkubus";
+
+String maskSecret(const String& s) {
+    if (s.length() == 0) return "(empty)";
+    if (s.length() <= 6) return "***";
+    return s.substring(0, 3) + "..." + s.substring(s.length() - 3);
+}
+
+String htmlEscape(const String& in) {
+    String out;
+    out.reserve(in.length() + 8);
+    for (size_t i = 0; i < in.length(); ++i) {
+        const char c = in[i];
+        if (c == '&') out += "&amp;";
+        else if (c == '"') out += "&quot;";
+        else if (c == '<') out += "&lt;";
+        else if (c == '>') out += "&gt;";
+        else out += c;
+    }
+    return out;
+}
+
+}  // namespace
+
+void ConfigStore::load(RuntimeConfig& out) {
+    Preferences prefs;
+    prefs.begin(NVS_NS, true);
+
+    out.deviceId = prefs.getString("dev_id", "hehkubus");
+    if (out.deviceId.length() == 0) out.deviceId = "hehkubus";
+    out.wifiSsid = prefs.getString("wifi_ssid", secrets::WIFI_SSID);
+    out.wifiPass = prefs.getString("wifi_pass", secrets::WIFI_PASS);
+    out.haUrl = prefs.getString("ha_url", secrets::HA_ENDPOINT_URL);
+    out.haBearerToken = prefs.getString("ha_token", secrets::HA_BEARER_TOKEN);
+    out.haWebhookId = prefs.getString("ha_hook", secrets::HA_WEBHOOK_ID);
+    out.allowedPhone = prefs.getString("phone", secrets::ALLOWED_PHONE);
+    out.gprsApn = prefs.getString("apn", secrets::GPRS_APN);
+    out.otaBaseUrl = prefs.getString("ota_url", "");
+    out.otaChannel = prefs.getString("ota_ch", "main");
+    if (!ota::isValidChannel(out.otaChannel.c_str())) {
+        out.otaChannel = "main";
+    }
+    out.otaToken = prefs.getString("ota_tok", "");
+    out.defaultHeatMin = prefs.getUChar("heat_min", config::DEFAULT_HEAT_MINUTES);
+    if (out.defaultHeatMin < 5 || out.defaultHeatMin > 60) {
+        out.defaultHeatMin = config::DEFAULT_HEAT_MINUTES;
+    }
+    out.wifiEnabled = prefs.getBool("wifi_en", true);
+
+    prefs.end();
+}
+
+void ConfigStore::save(const RuntimeConfig& cfg) {
+    Preferences prefs;
+    prefs.begin(NVS_NS, false);
+
+    prefs.putString("dev_id", cfg.deviceId.length() ? cfg.deviceId : "hehkubus");
+    prefs.putString("wifi_ssid", cfg.wifiSsid);
+    prefs.putString("wifi_pass", cfg.wifiPass);
+    prefs.putString("ha_url", cfg.haUrl);
+    prefs.putString("ha_token", cfg.haBearerToken);
+    prefs.putString("ha_hook", cfg.haWebhookId);
+    prefs.putString("phone", cfg.allowedPhone);
+    prefs.putString("apn", cfg.gprsApn);
+    prefs.putString("ota_url", cfg.otaBaseUrl);
+    prefs.putString("ota_ch", ota::isValidChannel(cfg.otaChannel.c_str()) ? cfg.otaChannel : "main");
+    prefs.putString("ota_tok", cfg.otaToken);
+    prefs.putUChar("heat_min", cfg.defaultHeatMin);
+    prefs.putBool("wifi_en", cfg.wifiEnabled);
+
+    prefs.end();
+    Serial.println("[CFG] Saved to NVS (persists across USB flash & OTA).");
+}
+
+bool ConfigStore::setKey(RuntimeConfig& cfg, const String& key, const String& value) {
+    if (key == "device_id" || key == "dev_id") {
+        cfg.deviceId = value;
+    } else if (key == "wifi_ssid") {
+        cfg.wifiSsid = value;
+    } else if (key == "wifi_pass") {
+        cfg.wifiPass = value;
+    } else if (key == "ha_url") {
+        cfg.haUrl = value;
+    } else if (key == "ha_token") {
+        cfg.haBearerToken = value;
+    } else if (key == "ha_webhook" || key == "ha_hook") {
+        cfg.haWebhookId = value;
+    } else if (key == "phone") {
+        cfg.allowedPhone = value;
+    } else if (key == "apn") {
+        cfg.gprsApn = value;
+    } else if (key == "ota_url") {
+        cfg.otaBaseUrl = value;
+    } else if (key == "ota_channel" || key == "ota_ch") {
+        if (!ota::isValidChannel(value.c_str())) {
+            Serial.println("[CFG] Invalid ota_channel (must be 'main' or 'test')");
+            return false;
+        }
+        cfg.otaChannel = value;
+    } else if (key == "ota_token") {
+        cfg.otaToken = value;
+    } else if (key == "heat_min") {
+        const int v = value.toInt();
+        if (v < 5 || v > 60) {
+            Serial.println("[CFG] heat_min must be 5..60");
+            return false;
+        }
+        cfg.defaultHeatMin = static_cast<uint8_t>(v);
+    } else if (key == "wifi_en") {
+        cfg.wifiEnabled = (value == "1" || value == "true" || value == "on");
+    } else {
+        return false;
+    }
+
+    save(cfg);
+    return true;
+}
+
+void ConfigStore::reset(RuntimeConfig& out) {
+    Preferences prefs;
+    prefs.begin(NVS_NS, false);
+    prefs.clear();
+    prefs.end();
+    Serial.println("[CFG] Cleared NVS -> reloaded compiled defaults.");
+    load(out);
+}
+
+void ConfigStore::printMasked(const RuntimeConfig& cfg) const {
+    Serial.println("\n--- Persistent NVS Config (HehkuBus) ---");
+    Serial.printf("  fw_version  : %s\n", config::FW_VERSION);
+    Serial.printf("  device_id   : %s (sensor.%s_command)\n", cfg.deviceId.c_str(), cfg.deviceId.c_str());
+    Serial.printf("  wifi_ssid   : %s\n", cfg.wifiSsid.length() ? cfg.wifiSsid.c_str() : "(empty)");
+    Serial.printf("  wifi_pass   : %s\n", maskSecret(cfg.wifiPass).c_str());
+    Serial.printf("  wifi_en     : %s\n", cfg.wifiEnabled ? "on" : "off");
+    Serial.printf("  ha_url      : %s\n", cfg.haUrl.length() ? cfg.haUrl.c_str() : "(empty)");
+    Serial.printf("  ha_token    : %s\n", maskSecret(cfg.haBearerToken).c_str());
+    Serial.printf("  ha_webhook  : %s\n", maskSecret(cfg.haWebhookId).c_str());
+    Serial.printf("  phone       : %s\n", cfg.allowedPhone.length() ? cfg.allowedPhone.c_str() : "(empty)");
+    Serial.printf("  apn         : %s\n", cfg.gprsApn.c_str());
+    Serial.printf("  heat_min    : %u\n", static_cast<unsigned>(cfg.defaultHeatMin));
+    Serial.printf("  ota_channel : %s\n", cfg.otaChannel.c_str());
+    Serial.printf("  ota_url     : %s\n", cfg.otaBaseUrl.length() ? cfg.otaBaseUrl.c_str() : "(empty)");
+    Serial.printf("  ota_token   : %s\n", maskSecret(cfg.otaToken).c_str());
+    Serial.println("  Edit: set <key> <value> | cfg reset | portal");
+    Serial.println("----------------------------------------");
+}
+
+void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
+    Serial.println("\n[PORTAL] Starting Wi-Fi AP 'HehkuBus-Setup' (open http://192.168.4.1) ...");
+    WiFi.disconnect(true, true);
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP("HehkuBus-Setup");
+    delay(200);
+    Serial.printf("[PORTAL] AP IP: %s (timeout %lu s)\n",
+                  WiFi.softAPIP().toString().c_str(),
+                  static_cast<unsigned long>(timeoutMs / 1000UL));
+
+    WebServer server(80);
+    bool saved = false;
+
+    server.on("/", HTTP_GET, [&]() {
+        String html;
+        html.reserve(2400);
+        html += "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>";
+        html += "<title>HehkuBus Setup</title><style>";
+        html += "body{font-family:sans-serif;max-width:460px;margin:16px auto;padding:0 12px;background:#111;color:#eee}";
+        html += "label{display:block;margin-top:10px;font-size:14px;color:#aaa}";
+        html += "input,select{width:100%;padding:8px;margin-top:4px;box-sizing:border-box;background:#222;color:#fff;border:1px solid #444;border-radius:6px}";
+        html += "button{margin-top:18px;width:100%;padding:12px;background:#ff7a18;color:#fff;border:0;border-radius:8px;font-size:16px;font-weight:bold}";
+        html += "</style></head><body><h2>HehkuBus Setup (v";
+        html += config::FW_VERSION;
+        html += ")</h2><form method='POST' action='/save'>";
+
+        auto addField = [&](const char* label, const char* name, const String& val, const char* type = "text") {
+            html += "<label>";
+            html += label;
+            html += "<input type='";
+            html += type;
+            html += "' name='";
+            html += name;
+            html += "' value='";
+            html += htmlEscape(val);
+            html += "'></label>";
+        };
+
+        addField("Device ID (multi-car slug, e.g. hehkubus / caddy)", "dev_id", cfg.deviceId);
+        addField("Wi-Fi SSID", "wifi_ssid", cfg.wifiSsid);
+        addField("Wi-Fi Password (leave unchanged to keep)", "wifi_pass", "", "password");
+        addField("Home Assistant URL", "ha_url", cfg.haUrl);
+        addField("HA Bearer Token (leave blank to keep)", "ha_token", "", "password");
+        addField("HA Webhook ID (leave blank to keep)", "ha_hook", "", "password");
+        addField("Allowed Phone (+358...)", "phone", cfg.allowedPhone);
+        addField("GPRS APN", "apn", cfg.gprsApn);
+        addField("Default Heat Duration (5-60 min)", "heat_min", String(cfg.defaultHeatMin), "number");
+
+        html += "<label>OTA Channel<select name='ota_ch'>";
+        html += String("<option value='main'") + (cfg.otaChannel == "main" ? " selected" : "") + ">main (stable)</option>";
+        html += String("<option value='test'") + (cfg.otaChannel == "test" ? " selected" : "") + ">test (beta)</option>";
+        html += "</select></label>";
+
+        addField("OTA Manifest Base URL (GitLab Releases/Pages)", "ota_url", cfg.otaBaseUrl);
+        addField("OTA Token (private repo only; blank to keep)", "ota_tok", "", "password");
+
+        html += "<button type='submit'>Save & Reboot</button></form></body></html>";
+        server.send(200, "text/html", html);
+    });
+
+    server.on("/save", HTTP_POST, [&]() {
+        if (server.hasArg("dev_id") && server.arg("dev_id").length() > 0) cfg.deviceId = server.arg("dev_id");
+        if (server.hasArg("wifi_ssid")) cfg.wifiSsid = server.arg("wifi_ssid");
+        if (server.hasArg("wifi_pass") && server.arg("wifi_pass").length() > 0) cfg.wifiPass = server.arg("wifi_pass");
+        if (server.hasArg("ha_url")) cfg.haUrl = server.arg("ha_url");
+        if (server.hasArg("ha_token") && server.arg("ha_token").length() > 0) cfg.haBearerToken = server.arg("ha_token");
+        if (server.hasArg("ha_hook") && server.arg("ha_hook").length() > 0) cfg.haWebhookId = server.arg("ha_hook");
+        if (server.hasArg("phone")) cfg.allowedPhone = server.arg("phone");
+        if (server.hasArg("apn")) cfg.gprsApn = server.arg("apn");
+        if (server.hasArg("heat_min")) {
+            const int v = server.arg("heat_min").toInt();
+            if (v >= 5 && v <= 60) cfg.defaultHeatMin = static_cast<uint8_t>(v);
+        }
+        if (server.hasArg("ota_ch") && ota::isValidChannel(server.arg("ota_ch").c_str())) {
+            cfg.otaChannel = server.arg("ota_ch");
+        }
+        if (server.hasArg("ota_url")) cfg.otaBaseUrl = server.arg("ota_url");
+        if (server.hasArg("ota_tok") && server.arg("ota_tok").length() > 0) cfg.otaToken = server.arg("ota_tok");
+
+        save(cfg);
+        server.send(200, "text/html", "<h2>Saved! Rebooting HehkuBus...</h2>");
+        saved = true;
+    });
+
+    server.begin();
+    const uint32_t startMs = millis();
+    while (!saved && (millis() - startMs) < timeoutMs) {
+        server.handleClient();
+        delay(5);
+    }
+
+    server.stop();
+    WiFi.softAPdisconnect(true);
+    if (saved) {
+        delay(600);
+        ESP.restart();
+    } else {
+        Serial.println("[PORTAL] Timed out without saving.");
+    }
+}
