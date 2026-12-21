@@ -1,8 +1,6 @@
 // =============================================================================
 // HehkuBus Enclosure for LILYGO T-A7670E/G + LINTTL3 + 5V Buck Converter
 // =============================================================================
-// Inspired by the LilySPOT chassis by grinthock (github.com/cantechit/lilyspot),
-// licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 //
 // Design highlights:
 //  - Clean, flush rectangular automotive enclosure (no external ears; flat base
