@@ -44,6 +44,6 @@ constexpr uint32_t TRIGGER_DEBOUNCE_MS = 100;
 constexpr uint32_t WIFI_TIMEOUT_MS = 5000;         // Try Home Wi-Fi for 5s before 2G fallback
 constexpr uint32_t DEFAULT_SLEEP_SEC = 3600;       // 1h default check-in interval
 constexpr uint32_t MAX_SLEEP_SEC = 7200;           // 2h max chunk (cold-weather RTC drift protection)
-constexpr uint32_t HA_ACTIVE_REPORT_MS = 120000;   // Push live coolant/battery to HA every 2 min while heating
+constexpr uint32_t HA_ACTIVE_REPORT_MS = 60000;    // Poll HA (telemetry + stop cmd) every 60s while heating
 
 }  // namespace config

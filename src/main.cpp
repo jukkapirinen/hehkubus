@@ -471,18 +471,21 @@ void loop() {
             return;
         }
 
-        // Periodic live telemetry push to HA every 2 minutes while heating
+        // Periodic Home Assistant poll (POST telemetry + GET stop command) every 60s while heating
         if ((now - lastHaReportMs) >= config::HA_ACTIVE_REPORT_MS) {
             lastHaReportMs = now;
-            netClient.pushTelemetry(collectTelemetry("active"));
+            pollHaAndAct("active");
+            if (!heatingActive) {
+                return;
+            }
         }
 
         if ((now - lastKeepAliveMs) >= config::KEEPALIVE_INTERVAL_MS) {
             lastKeepAliveMs = now;
             wbus::Frame reply;
-            wbusBus.sendKeepAlive(reply);
 
-            // Poll W-Bus 0x50 0x07 to detect external stop / cooldown / lockout
+            // Check W-Bus 0x50 0x07 BEFORE sending 0x44 keep-alive so an external stop
+            // (e.g. console button / cooldown / lockout) isn't overridden by keep-alive
             if ((now - heatStartMs) >= 15000UL &&
                 wbusBus.readSensor(wbus::SENSOR_OP_STATE, reply) &&
                 reply.valid && reply.command == (wbus::CMD_READ_SENSOR | 0x80) &&
@@ -495,11 +498,14 @@ void loop() {
                     if (consecutiveStopReads >= 2) {
                         endHeating(false);
                         netClient.pushTelemetry(collectTelemetry("ext_stop"));
+                        return;
                     }
                 } else {
                     consecutiveStopReads = 0;
                 }
             }
+
+            wbusBus.sendKeepAlive(reply);
         }
     } else if (autoSleepActive && millis() >= wakeListenUntilMs) {
         // Automatic car deep-sleep cycle (after timer wake, GPIO wake window, or finished heating)
