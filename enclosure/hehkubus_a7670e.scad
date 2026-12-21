@@ -28,6 +28,10 @@ enable_vents = true;
 enable_usbc_cutout = true;
 enable_lid_label = true;
 
+// Distance (mm) from the ESP32 antenna short end of T-A7670E R2 to USB-C center
+// (Verify with a ruler when your R2 board arrives — easy 1-number tweak!)
+usbc_x_from_ant_end = 63.0;
+
 /* [Dimensions (mm)] */
 wall = 2.6;
 floor_t = 3.6;         // Supports 1.8 mm flush-recessed underside zip-tie channels
@@ -37,18 +41,18 @@ bevel = 1.0;           // Subtle 45-deg top/bottom edge chamfer
 fit_tol = 0.25;
 
 // Bay 1: LILYGO T-A7670E/G (PCB 110.54 x 33.07 mm, M2 holes 105.56 x 27.71 mm)
-// Shifted +7.5 mm in Y so the front-corner internal M3 bosses sit completely clear
+// Centered in X inside 126 mm so all 4 internal corner M3 bosses sit completely clear
+// while the USB-C long edge sits flush along the Y=0 outer wall!
 pcb_len = 110.54;
 pcb_w = 33.07;
 m2_dx = 105.56;
 m2_dy = 27.71;
 
-inner_len = 114.0;
-bay1_y0 = 7.5;         // Clears front internal corner M3 bosses cleanly
-bay1_w = 42.0;         // Y = 0..42.0 mm (PCB sits at Y = 7.5..40.57 mm)
+inner_len = 126.0;     // 7.7 mm clearance at each end -> clears internal corner M3 bosses
+bay1_w = 35.0;         // Y = 0..35.0 mm (PCB sits flush near Y=0 for long-side USB-C!)
 divider_t = 2.0;
-bay2_w = 33.0;         // Y = 44.0..77.0 mm (LINTTL3 55x25 + 5V buck 22x17)
-inner_w = bay1_w + divider_t + bay2_w;   // 77.0 mm
+bay2_w = 33.0;         // Y = 37.0..70.0 mm (LINTTL3 55x25 + 5V buck 22x17)
+inner_w = bay1_w + divider_t + bay2_w;   // 70.0 mm
 
 standoff_h = slim_no_battery_holder ? 3.5 : 13.5;
 inner_h = slim_no_battery_holder ? 15.5 : 25.5;
@@ -158,8 +162,9 @@ module ziptie_pair_cutout(cx, cy, span_y, slot_l = 4.8, slot_w = 2.2, ch_depth =
 // Base Shell
 // =============================================================================
 module base_shell() {
-    pcb_cx = wall + 1.0 + pcb_len / 2;          // USB-C edge sits ~1 mm inside X=wall
-    pcb_cy = wall + bay1_y0 + pcb_w / 2;
+    pcb_x0 = wall + (inner_len - pcb_len) / 2;
+    pcb_cx = pcb_x0 + pcb_len / 2;
+    pcb_cy = wall + 0.8 + pcb_w / 2;            // Long USB-C edge sits ~0.8 mm inside Y=wall
     bay2_cy = wall + bay1_w + divider_t + bay2_w / 2;
 
     difference() {
@@ -207,15 +212,16 @@ module base_shell() {
         // Internal strain-relief zip-tie right behind main cable port
         ziptie_pair_cutout(wall + inner_len - 8.0, bay2_cy, 15.0, slot_l = 4.0, slot_w = 2.0);
 
-        // Clean recessed USB-C stadium cutout on X=0 wall (aligned with T-A7670E)
+        // Clean recessed USB-C stadium cutout on Y=0 LONG outer wall (T-A7670E R2)
         if (enable_usbc_cutout) {
+            usbc_x = pcb_x0 + usbc_x_from_ant_end;
             usbc_z = floor_t + standoff_h + 2.6;
             // Inner pass-through slot
-            translate([-0.5, pcb_cy, usbc_z])
-                stadium_slot_x(10.5, 4.8, wall + 1.0);
+            translate([usbc_x, -0.5, usbc_z])
+                stadium_slot_y(10.5, 4.8, wall + 1.0);
             // Outer cosmetic chamfered recess for USB-C plug boot
-            translate([-0.1, pcb_cy, usbc_z])
-                stadium_slot_x(13.0, 7.2, 1.0);
+            translate([usbc_x, -0.1, usbc_z])
+                stadium_slot_y(13.0, 7.2, 1.0);
         }
 
         // Split-seam circular cable exit port for +12V, GND, W-Bus (only external cable hole)
@@ -273,7 +279,6 @@ module base_shell() {
 // Flush Beveled Lid (prints face-down, 100% support-free)
 // =============================================================================
 module flat_lid() {
-    pcb_cy = wall + bay1_y0 + pcb_w / 2;
     bay2_cy = wall + bay1_w + divider_t + bay2_w / 2;
     lip_h = 2.0;
     lip_t = 1.6;
