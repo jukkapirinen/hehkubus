@@ -286,6 +286,7 @@ module flat_lid() {
     // Lid prints face-down and flips 180 deg around X-axis onto base -> Y mirrors!
     lid_cable_y = outer_w - bay2_cy;
     cb_taper_h = (m3_head_d - m3_hole_d) / 2;
+    corner_clear = boss_inset + boss_d / 2 + 1.2 - (wall + fit_tol);
 
     difference() {
         union() {
@@ -312,14 +313,15 @@ module flat_lid() {
                                 inner_w - 2 * (fit_tol + lip_t),
                                 max(1.0, corner_r - wall - lip_t)
                             );
-                    // Clear 4 internal corner M3 bosses
-                    for (pt = boss_pts) {
-                        translate([pt[0] - (wall + fit_tol), pt[1] - (wall + fit_tol), -0.1])
-                            cylinder(d = boss_d + 1.4, h = lid_skirt_h + lip_overlap + 0.2);
+                    // Clear 4 internal corner M3 bosses cleanly (square cutouts -> zero triangular slivers!)
+                    for (cx = [-0.5, inner_len - 2 * fit_tol - corner_clear],
+                         cy = [-0.5, inner_w - 2 * fit_tol - corner_clear]) {
+                        translate([cx, cy, -0.1])
+                            cube([corner_clear + 0.5, corner_clear + 0.5, lid_skirt_h + lip_overlap + 0.2]);
                     }
-                    // Clear the 8 mm cable port (leaves the outer 2 mm skirt wall intact!)
-                    translate([inner_len - 2 * fit_tol - lip_t - 0.5, lid_cable_y - (wall + fit_tol) - main_cable_d / 2 - 1.5, -0.1])
-                        cube([lip_t + 1.0, main_cable_d + 3.0, lid_skirt_h + lip_overlap + 0.2]);
+                    // Clear the 8 mm cable port cleanly all the way to the adjacent corner cutout (zero slivers!)
+                    translate([inner_len - 2 * fit_tol - lip_t - 0.5, -0.5, -0.1])
+                        cube([lip_t + 1.0, lid_cable_y - (wall + fit_tol) + main_cable_d / 2 + 2.5, lid_skirt_h + lip_overlap + 0.2]);
                 }
             }
         }
