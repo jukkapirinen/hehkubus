@@ -96,7 +96,8 @@ String buildConfigJson(const RuntimeConfig& cfg) {
 
 void ConfigStore::load(RuntimeConfig& out) {
     Preferences prefs;
-    prefs.begin(NVS_NS, true);
+    const bool hasNvs = prefs.begin(NVS_NS, true);
+    const bool needsSeed = !hasNvs || !prefs.isKey("ha_url");
 
     out.deviceId = prefs.getString("dev_id", "hehkubus");
     if (out.deviceId.length() == 0) out.deviceId = "hehkubus";
@@ -120,6 +121,14 @@ void ConfigStore::load(RuntimeConfig& out) {
     out.wifiEnabled = prefs.getBool("wifi_en", true);
 
     prefs.end();
+
+    // If NVS was empty and compiled-in secrets.h provided real settings,
+    // persist them to NVS once so subsequent CI-built OTA updates keep them.
+    if (needsSeed &&
+        (out.wifiSsid.length() > 0 || out.haUrl.length() > 0 || out.haWebhookId.length() > 0)) {
+        save(out);
+        Serial.println("[CFG] Seeded empty NVS from compiled secrets.h defaults (safe for CI OTA).");
+    }
 }
 
 void ConfigStore::save(const RuntimeConfig& cfg) {
