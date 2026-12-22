@@ -164,19 +164,22 @@ bool WBusTransport::startParkingHeat(uint8_t durationMinutes,
                                      wbus::Frame& outReply,
                                      bool* outEchoSeen) {
     uint8_t tx[wbus::MAX_FRAME_LEN];
-    const size_t len = wbus::buildStartParkingHeat(durationMinutes, tx, sizeof(tx), wbus::ADDR_TO_HEATER);
+    const uint8_t hdr = _telestartMode ? wbus::ADDR_TELESTART_TO_HEATER : wbus::ADDR_TO_HEATER;
+    const size_t len = wbus::buildStartParkingHeat(durationMinutes, tx, sizeof(tx), hdr);
     return exchange(tx, len, outReply, outEchoSeen, config::WBUS_RX_TIMEOUT_MS);
 }
 
 bool WBusTransport::sendKeepAlive(wbus::Frame& outReply, bool* outEchoSeen) {
     uint8_t tx[wbus::MAX_FRAME_LEN];
-    const size_t len = wbus::buildKeepAlive(wbus::CMD_PARKING_HEAT, tx, sizeof(tx), wbus::ADDR_TO_HEATER);
+    const uint8_t hdr = _telestartMode ? wbus::ADDR_TELESTART_TO_HEATER : wbus::ADDR_TO_HEATER;
+    const size_t len = wbus::buildKeepAlive(wbus::CMD_PARKING_HEAT, tx, sizeof(tx), hdr);
     return exchange(tx, len, outReply, outEchoSeen, config::WBUS_RX_TIMEOUT_MS);
 }
 
 bool WBusTransport::stopHeater(wbus::Frame& outReply, bool* outEchoSeen) {
     uint8_t tx[wbus::MAX_FRAME_LEN];
-    const size_t len = wbus::buildStop(tx, sizeof(tx), wbus::ADDR_TO_HEATER);
+    const uint8_t hdr = _telestartMode ? wbus::ADDR_TELESTART_TO_HEATER : wbus::ADDR_TO_HEATER;
+    const size_t len = wbus::buildStop(tx, sizeof(tx), hdr);
     return exchange(tx, len, outReply, outEchoSeen, config::WBUS_RX_TIMEOUT_MS);
 }
 
