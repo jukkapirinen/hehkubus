@@ -431,6 +431,9 @@ void setup() {
     pinMode(config::PIN_STATUS_LED, OUTPUT);
     ledAdapter.setHeatLed(false);
     pinMode(config::PIN_TRIGGER, INPUT_PULLUP);
+    if (config::PIN_SETUP_BTN != config::PIN_TRIGGER) {
+        pinMode(config::PIN_SETUP_BTN, INPUT_PULLUP);
+    }
 
     // Confirm OTA slot healthy (cancels auto-rollback) & load persistent NVS settings
     ota_updater::markBootValid();
@@ -441,13 +444,18 @@ void setup() {
                         runtimeCfg.haWebhookId.c_str(), runtimeCfg.deviceId.c_str());
     netClient.setWifiEnabled(runtimeCfg.wifiEnabled);
 
-    // Deliberate physical entry to Setup AP portal: hold trigger/BOOT button for 3s at power-on
-    if (digitalRead(config::PIN_TRIGGER) == LOW) {
+    // Deliberate physical entry to Setup AP portal:
+    // Hold GPIO 4 -> GND at power-on, OR tap RST and hold onboard BOOT (GPIO 9 on C3 / GPIO 0 on S2) for 3s.
+    auto isSetupBtnHeld = []() -> bool {
+        return digitalRead(config::PIN_TRIGGER) == LOW ||
+               digitalRead(config::PIN_SETUP_BTN) == LOW;
+    };
+    if (isSetupBtnHeld()) {
         const uint32_t holdStart = millis();
-        while (digitalRead(config::PIN_TRIGGER) == LOW && (millis() - holdStart) < 3000UL) {
+        while (isSetupBtnHeld() && (millis() - holdStart) < 3000UL) {
             delay(20);
         }
-        if (digitalRead(config::PIN_TRIGGER) == LOW) {
+        if (isSetupBtnHeld()) {
             Serial.println("[BOOT] Setup button held 3s -> launching HehkuBus-Setup AP portal!");
             ledAdapter.setHeatLed(true);
             configStore.runSetupPortal(runtimeCfg, 300000UL);
