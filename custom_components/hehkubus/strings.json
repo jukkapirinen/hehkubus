@@ -44,6 +44,12 @@
       "webasto": {
         "name": "Webasto"
       },
+      "operating_state": {
+        "name": "Operating State"
+      },
+      "fault": {
+        "name": "Fault"
+      },
       "command": {
         "name": "Command"
       },

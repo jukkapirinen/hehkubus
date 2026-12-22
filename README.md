@@ -8,13 +8,13 @@ See [PLAN.md](PLAN.md) for the full hardware architecture, power budget, and ins
 
 ## Features
 
-- **W-Bus Direct Control (`2400 baud, 8E1`):** Starts Parking Heat (`0x21`), sends `0x44` keep-alives every 10s, reads battery voltage / coolant temp / flame (`0x50 0x05`), and detects external stop/lockout (`0x50 0x07`). Cabin blower fan is handled automatically by the Webasto ECU over `Komfort-CAN`.
+- **W-Bus Direct Control (`2400 baud, 8E1`):** Starts Parking Heat (`0x21`), sends `0x44` keep-alives every 10s, reads battery voltage / coolant temp / flame (`0x50 0x05`), operating state (`0x50 0x07`), and Webasto fault codes (`0x56 0x01`), and detects external stop/lockout. Cabin blower fan is handled automatically by the Webasto ECU over `Komfort-CAN`. *(Note: like commercial W-Bus controllers such as DANHAG and Webasto ThermoCall TC4, VW PQ35 Climatronic does not light the factory dash LED for Pin 2 starts — stop via Home Assistant, SMS `0`, or the optional cabin push-button on `GPIO 4`.)*
 - **Hybrid Connectivity:** Tries **Home Wi-Fi first** (`5s` timeout) and automatically falls back to **SIM808 2G PPPoS** with native ESP32 TLS 1.2/1.3 (`Arduino-ESP32 v3 / pioarduino`).
 - **Home Assistant Integration — HACS ([`custom_components/hehkubus/`](custom_components/hehkubus/)):**
   - Multi-device UI setup via Config Flow (auto-generated or custom `webhook_id`, deterministic `sensor.<device_id>_command`)
   - Zero-admin telemetry via Webhook `POST /api/webhook/<HA_WEBHOOK_ID>` (`local_only=False`)
   - Non-admin command fetch via `GET /api/states/sensor.<device_id>_command`
-  - Manual toggle, duration slider, check-in interval slider, one-shot departure schedule, OTA channel selector, and one-shot Wi-Fi OTA update trigger (auto-resets 15s after check-in)
+  - Manual toggle, duration slider, check-in interval slider, one-shot departure schedule, OTA channel selector, one-shot Wi-Fi OTA update trigger (auto-resets 15s after check-in), plus human-readable **Operating State** and **Fault** sensors
 - **€0.00 Call Wake & Offline SMS Fallback:**
   - Whitelisted incoming call wakes ESP32-C3 from deep sleep via `SIM808 TXD` (`GPIO 5`), hangs up without answering, and immediately polls Home Assistant.
   - Whitelisted SMS commands work completely offline: `1 [min]` / `on [min]` / `start [min]`, `0` / `off` / `stop`, `s` / `status`, `p` / `ping`, `ha` / `sync`, `?` / `help`.
@@ -32,7 +32,7 @@ See [PLAN.md](PLAN.md) for the full hardware architecture, power budget, and ins
 | SIM808 RXD | `GPIO 6` | `BK-808 R (PIN5: RXD)` (direct) | `UART0`, 9600 baud, 8N1 (fixed via `AT+IPR=9600`) |
 | SIM808 TXD / Wake | `GPIO 5` | `BK-808 T (PIN4: TXD)` (direct) | RTC GPIO (`0–5`), wakes ESP32-C3 from deep sleep on `RING` / SMS |
 | SIM808 Sleep | `GPIO 3` | `BK-808 S (PIN0: SLEEP / DTR)` (direct) | Non-strapping pin held `LOW` (`AT+CSCLK=0`) so `TXD` wake stays active |
-| Manual Trigger | `GPIO 4` | Optional switch → `GND` | `INPUT_PULLUP`: short to `GND` = Heat ON |
+| Cabin Push-Button | `GPIO 4` | Optional momentary button → `GND` | `INPUT_PULLUP`: press toggles Heat ON (`heat_min`, default 30 min) or OFF (stops HA/SMS sessions too) |
 | Status LED | `GPIO 8` | Onboard blue LED | Active-HIGH: ON while heating, OFF when idle |
 | Power Rails | — | 2-rail buck (`6.8–7.0V` → BK-808, `5.0V` → ESP32 & HV) | Inline `T2.5A` fuse on `+12V`; **unplug ESP32 5V JST before connecting USB-C** |
 

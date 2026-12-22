@@ -17,6 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, STATE_IDLE
+from .core import fault_code_name, operating_state_name
 from .entity import HehkuBusEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,6 +33,8 @@ async def async_setup_entry(
 
     entities: list[HehkuBusEntity] = [
         HehkuBusWebastoSensor(coordinator),
+        HehkuBusOperatingStateSensor(coordinator),
+        HehkuBusFaultSensor(coordinator),
         HehkuBusCommandSensor(coordinator),
         HehkuBusBatteryVoltageSensor(coordinator),
         HehkuBusCoolantTemperatureSensor(coordinator),
@@ -285,3 +288,84 @@ class HehkuBusLastSeenSensor(HehkuBusEntity, SensorEntity):
             _LOGGER.debug("Could not parse last_seen value: %s", raw)
             return None
         return dt_util.as_local(parsed)
+
+
+class HehkuBusOperatingStateSensor(HehkuBusEntity, SensorEntity):
+    """Report the human-readable Webasto W-Bus operating state."""
+
+    _attr_icon = "mdi:state-machine"
+
+    def __init__(self, coordinator) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        suffix = "operating_state"
+        self._attr_unique_id = f"{coordinator.device_id}_{suffix}"
+        self._attr_name = "Operating State"
+        self.entity_id = f"sensor.{coordinator.device_id}_{suffix}"
+
+    @property
+    def available(self) -> bool:
+        """Only available when an operating state has been reported."""
+        return getattr(self.coordinator.state, "op_state", None) is not None
+
+    @property
+    def native_value(self) -> str | None:
+        """Return the human-readable operating state."""
+        return operating_state_name(getattr(self.coordinator.state, "op_state", None))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the raw numeric op_state."""
+        raw = getattr(self.coordinator.state, "op_state", None)
+        return {
+            "op_state": raw,
+            "op_state_hex": f"0x{int(raw):02X}" if raw is not None else None,
+        }
+
+
+class HehkuBusFaultSensor(HehkuBusEntity, SensorEntity):
+    """Report the Webasto W-Bus fault/error status."""
+
+    def __init__(self, coordinator) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        suffix = "fault"
+        self._attr_unique_id = f"{coordinator.device_id}_{suffix}"
+        self._attr_name = "Fault"
+        self.entity_id = f"sensor.{coordinator.device_id}_{suffix}"
+
+    @property
+    def available(self) -> bool:
+        """Only available when fault telemetry has been reported."""
+        state = self.coordinator.state
+        return (
+            getattr(state, "err_code", None) is not None
+            or getattr(state, "err_count", None) is not None
+        )
+
+    @property
+    def icon(self) -> str:
+        """Return alert icon when a fault is present, check icon when OK."""
+        if self.native_value in (None, "OK"):
+            return "mdi:check-circle-outline"
+        return "mdi:alert-circle-outline"
+
+    @property
+    def native_value(self) -> str | None:
+        """Return human-readable fault status."""
+        state = self.coordinator.state
+        return fault_code_name(
+            getattr(state, "err_code", None),
+            getattr(state, "err_count", None),
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return raw fault code and stored fault count."""
+        state = self.coordinator.state
+        raw_code = getattr(state, "err_code", None)
+        return {
+            "err_code": raw_code,
+            "err_code_hex": f"0x{int(raw_code):02X}" if raw_code is not None else None,
+            "err_count": getattr(state, "err_count", None),
+        }

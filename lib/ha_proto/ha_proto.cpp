@@ -23,16 +23,26 @@ size_t buildTelemetryJson(const Telemetry& t, char* outBuf, size_t outBufCap) {
         snprintf(coolantBuf, sizeof(coolantBuf), "null");
     }
 
+    char errBuf[40];
+    if (t.hasErrors) {
+        snprintf(errBuf, sizeof(errBuf), ",\"err_code\":%u,\"err_count\":%u",
+                 static_cast<unsigned>(t.errCode),
+                 static_cast<unsigned>(t.errCount));
+    } else {
+        errBuf[0] = '\0';
+    }
+
     const int n = snprintf(
         outBuf,
         outBufCap,
         "{\"battery_v\":%.2f,\"coolant_c\":%s,\"flame\":%s,\"heating\":%s,"
-        "\"op_state\":%u,\"rssi\":%d,\"net\":\"%s\",\"wake\":\"%s\",\"fw\":\"%s\"}",
+        "\"op_state\":%u%s,\"rssi\":%d,\"net\":\"%s\",\"wake\":\"%s\",\"fw\":\"%s\"}",
         t.batteryMv / 1000.0,
         coolantBuf,
         t.flame ? "true" : "false",
         t.heatingActive ? "true" : "false",
         static_cast<unsigned>(t.opState),
+        errBuf,
         static_cast<int>(t.rssi),
         net,
         wake,
