@@ -16,6 +16,14 @@ void test_phone_rejects_different_or_short_numbers() {
     TEST_ASSERT_FALSE(modem::phoneNumbersMatch("", "+358501234567"));
 }
 
+void test_phone_match_multiple_allowed_numbers() {
+    const char* list = "+358501234567, +358401234567;0500000000";
+    TEST_ASSERT_TRUE(modem::phoneNumbersMatch("0501234567", list));
+    TEST_ASSERT_TRUE(modem::phoneNumbersMatch("+358401234567", list));
+    TEST_ASSERT_TRUE(modem::phoneNumbersMatch("+358500000000", list));
+    TEST_ASSERT_FALSE(modem::phoneNumbersMatch("+358509999999", list));
+}
+
 void test_parse_clip_number() {
     char num[32] = {0};
     TEST_ASSERT_TRUE(modem::parseClipNumber("+CLIP: \"+358501234567\",145,\"\",0,\"\",0", num, sizeof(num)));
@@ -73,6 +81,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_phone_match_with_and_without_country_code);
     RUN_TEST(test_phone_rejects_different_or_short_numbers);
+    RUN_TEST(test_phone_match_multiple_allowed_numbers);
     RUN_TEST(test_parse_clip_number);
     RUN_TEST(test_parse_cmt_sender);
     RUN_TEST(test_parse_sms_commands);

@@ -2,9 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, test]
   pull_request:
-    branches: [main]
+    branches: [main, test]
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   secret-check:
@@ -12,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -40,14 +44,14 @@ jobs:
           tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
           errors = []
 
-          ALLOWED_PHONE_DIGITS = {"500000000", "501234567", "401234567"}
+          ALLOWED_PHONE_DIGITS = {"500000000", "501234567", "501234568", "509999999", "401234567"}
 
           patterns = [
               ("JWT / HA Bearer token", re.compile(r"eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}")),
               ("Private key block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
               ("Personal Google Drive/Docs link", re.compile(r"(?:docs|drive)\.google\.com/(?:document|file|spreadsheets)/d/[A-Za-z0-9_-]{15,}")),
               ("Local user home path", re.compile(r"(?:[A-Za-z]:\\Users\\|/Users/|/home/)[A-Za-z0-9._-]+")),
-              ("Private LAN IPv4 address", re.compile(r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})\b")),
+              ("Private LAN IPv4 address", re.compile(r"\b(?:192\.168\.(?!4\.1\b)\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})\b")),
           ]
 
           url_port_re = re.compile(r"https?://([A-Za-z0-9.-]+):(\d{2,5})\b")
@@ -90,8 +94,8 @@ jobs:
           ha = Path("home_assistant/hehkubus_package.yaml")
           if ha.is_file():
               ha_text = ha.read_text(encoding="utf-8")
-              if 'webhook_id: "hehkubus_REPLACE_WITH_SECRET_ID"' not in ha_text:
-                  errors.append("home_assistant/hehkubus_package.yaml: webhook_id must use placeholder hehkubus_REPLACE_WITH_SECRET_ID")
+              if "webhook_id: !secret hehkubus_webhook_id" not in ha_text:
+                  errors.append("home_assistant/hehkubus_package.yaml: webhook_id must use !secret hehkubus_webhook_id")
 
           if errors:
               print("SECRET CHECK FAILED:")
@@ -108,15 +112,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Cache PlatformIO
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cache/pip
@@ -128,8 +132,35 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      - name: Run native unit tests
+      - name: Run native unit & simulated controller tests
         run: pio test -e native
 
-      - name: Build ESP32-C3 firmware
-        run: pio run -e esp32-c3
+      - name: Build ESP32-C3 and ESP32-S2 Mini firmware + OTA manifests
+        run: |
+          CHANNEL="test"
+          if [ "${GITHUB_REF_NAME}" = "main" ]; then CHANNEL="main"; fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          FW_VER="${CHANNEL}-${SHORT_SHA}"
+          echo "Building HehkuBus ${FW_VER}..."
+          PLATFORMIO_BUILD_FLAGS="-D HEHKUBUS_FW_VERSION=\\\"${FW_VER}\\\"" pio run -e esp32-c3 -e esp32-s2-mini
+          mkdir -p dist
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/ota"
+          for BOARD in esp32-c3 esp32-s2-mini; do
+            OUT="dist/hehkubus-${CHANNEL}-${BOARD}.bin"
+            cp ".pio/build/${BOARD}/firmware.bin" "$OUT"
+            SHA=$(sha256sum "$OUT" | awk '{print $1}')
+            printf '{"version":"%s","url":"%s/hehkubus-%s-%s.bin","sha256":"%s"}\n' \
+              "$FW_VER" "$BASE_URL" "$CHANNEL" "$BOARD" "$SHA" \
+              > "dist/manifest-${CHANNEL}-${BOARD}.json"
+          done
+          ls -lh dist/
+
+      - name: Publish OTA binaries and manifests to GitHub Release (ota)
+        if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'test')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view ota >/dev/null 2>&1; then
+            gh release create ota --title "HehkuBus OTA Rolling Channel (main & test)" --notes "Automated OTA firmware binaries and SHA-256 manifests for main and test channels."
+          fi
+          gh release upload ota dist/* --clobber

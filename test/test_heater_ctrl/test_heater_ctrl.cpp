@@ -77,6 +77,8 @@ struct FakeHa : public ctrl::IHaClient {
     ha::Reply nextReply;
     int pollCalls = 0;
     int pushCalls = 0;
+    int otaCalls = 0;
+    char lastOtaChannel[16] = {0};
     bool lastPushedHeating = false;
     char lastPushWake[24] = {0};
 
@@ -92,6 +94,11 @@ struct FakeHa : public ctrl::IHaClient {
         lastPushedHeating = t.heatingActive;
         strncpy(lastPushWake, t.wakeReason ? t.wakeReason : "", sizeof(lastPushWake) - 1);
         return true;
+    }
+
+    void onOtaRequested(const char* channel) override {
+        ++otaCalls;
+        strncpy(lastOtaChannel, channel ? channel : "", sizeof(lastOtaChannel) - 1);
     }
 };
 
@@ -276,6 +283,29 @@ void test_duration_elapsed_auto_stops_heater() {
     TEST_ASSERT_EQUAL_STRING("timer_done", haClient.lastPushWake);
 }
 
+// Scenario 7: HA requests OTA on 'test' channel when idle -> triggers OTA hook (never while heating)
+void test_ha_ota_request_runs_only_when_idle() {
+    FakeWbus wbus;
+    FakeHa haClient;
+    FakeSms sms;
+    FakeLed led;
+    ctrl::HeaterController c(wbus, haClient, sms, led);
+
+    haClient.nextReply.valid = true;
+    haClient.nextReply.cmd = ha::Command::Ota;
+    strncpy(haClient.nextReply.otaChannel, "test", sizeof(haClient.nextReply.otaChannel) - 1);
+
+    c.pollHaAndAct("timer", 1000);
+    TEST_ASSERT_EQUAL_INT(1, haClient.otaCalls);
+    TEST_ASSERT_EQUAL_STRING("test", haClient.lastOtaChannel);
+
+    // While heating, OTA must NOT interrupt active heating!
+    c.beginHeating(30, 2000);
+    c.pollHaAndAct("active", 62000);
+    TEST_ASSERT_EQUAL_INT(1, haClient.otaCalls);
+    TEST_ASSERT_TRUE(c.isHeating());
+}
+
 }  // namespace
 
 int main(int, char**) {
@@ -286,5 +316,6 @@ int main(int, char**) {
     RUN_TEST(test_sms_stop_stops_heating_and_syncs_ha);
     RUN_TEST(test_call_while_heating_immediately_stops_when_ha_off);
     RUN_TEST(test_duration_elapsed_auto_stops_heater);
+    RUN_TEST(test_ha_ota_request_runs_only_when_idle);
     return UNITY_END();
 }

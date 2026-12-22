@@ -1,13 +1,14 @@
 # Home Assistant package for HehkuBus (VW Caddy Webasto Thermo Top V)
 #
 # Install:
-#   1. Copy this file to /config/packages/hehkubus.yaml
+#   1. Add `hehkubus_webhook_id: "<your random secret>"` to /config/secrets.yaml
+#   2. Copy this file to /config/packages/hehkubus.yaml
 #      (ensure `packages: !include_dir_named packages` is under `homeassistant:` in configuration.yaml)
-#   2. Reload YAML / restart Home Assistant.
-#   3. In ESP32 include/secrets.h, set:
+#   3. Reload YAML / restart Home Assistant.
+#   4. In ESP32 include/secrets.h (or NVS setup portal), set:
 #        HA_ENDPOINT_URL = "https://your-ha-domain.example"
 #        HA_BEARER_TOKEN = "<your non-admin Long-Lived Access Token>"
-#        HA_WEBHOOK_ID   = "<your random secret webhook_id>"
+#        HA_WEBHOOK_ID   = "<same value as hehkubus_webhook_id in secrets.yaml>"
 #
 # HehkuBus will automatically:
 #   - POST telemetry to /api/webhook/<HA_WEBHOOK_ID>
@@ -20,6 +21,17 @@ input_boolean:
   hehkubus_schedule_enabled:
     name: Webasto Departure Schedule
     icon: mdi:calendar-clock
+  hehkubus_ota_update:
+    name: Webasto Trigger OTA Update (Wi-Fi)
+    icon: mdi:cloud-download
+
+input_select:
+  hehkubus_ota_channel:
+    name: Webasto OTA Channel
+    icon: mdi:source-branch
+    options:
+      - main
+      - test
 
 input_number:
   hehkubus_duration:
@@ -45,11 +57,11 @@ input_datetime:
 
 template:
   # Trigger-based webhook sensor (works with 0 admin privileges!)
-  # Replace "hehkubus_REPLACE_WITH_SECRET_ID" with a long random string
-  # and put the exact same value in ESP32 include/secrets.h as HA_WEBHOOK_ID.
+  # Put `hehkubus_webhook_id: "<long random string>"` in Home Assistant /config/secrets.yaml
+  # and set the exact same value in ESP32 NVS / include/secrets.h as HA_WEBHOOK_ID.
   - trigger:
       - platform: webhook
-        webhook_id: "hehkubus_REPLACE_WITH_SECRET_ID"
+        webhook_id: !secret hehkubus_webhook_id
         allowed_methods:
           - POST
         local_only: false
@@ -67,9 +79,16 @@ template:
           rssi: "{{ trigger.json.rssi }}"
           net: "{{ trigger.json.net }}"
           wake: "{{ trigger.json.wake }}"
+          fw: "{{ trigger.json.fw }}"
           last_seen: "{{ now().isoformat() }}"
 
   - sensor:
+      - name: "HehkuBus Firmware"
+        unique_id: hehkubus_firmware
+        icon: mdi:chip
+        availability: "{{ state_attr('sensor.hehkubus_webasto', 'fw') is not none }}"
+        state: "{{ state_attr('sensor.hehkubus_webasto', 'fw') }}"
+
       - name: "HehkuBus Last Seen"
         unique_id: hehkubus_last_seen
         device_class: timestamp
@@ -105,6 +124,7 @@ template:
         unique_id: hehkubus_command
         state: >-
           {% set manual = is_state('input_boolean.hehkubus_heat', 'on') %}
+          {% set ota_req = is_state('input_boolean.hehkubus_ota_update', 'on') %}
           {% set sched_on = is_state('input_boolean.hehkubus_schedule_enabled', 'on') %}
           {% set dur = states('input_number.hehkubus_duration') | int(30) %}
           {% set dep = today_at(states('input_datetime.hehkubus_departure')) %}
@@ -116,15 +136,19 @@ template:
             start
           {% elif is_state('sensor.hehkubus_webasto', 'heating') %}
             stop
+          {% elif ota_req %}
+            ota
           {% else %}
             none
           {% endif %}
         attributes:
           cmd: "{{ states('sensor.hehkubus_command') }}"
+          ota_channel: "{{ states('input_select.hehkubus_ota_channel') }}"
           duration: "{{ states('input_number.hehkubus_duration') | int(30) }}"
           last_seen: "{{ state_attr('sensor.hehkubus_webasto', 'last_seen') }}"
           rssi: "{{ state_attr('sensor.hehkubus_webasto', 'rssi') }}"
           net: "{{ state_attr('sensor.hehkubus_webasto', 'net') }}"
+          fw: "{{ state_attr('sensor.hehkubus_webasto', 'fw') }}"
           sleep_sec: >-
             {% set max_sleep = (states('input_number.hehkubus_poll_interval') | int(60)) * 60 %}
             {% set sched_on = is_state('input_boolean.hehkubus_schedule_enabled', 'on') %}
@@ -169,3 +193,18 @@ automation:
           entity_id:
             - input_boolean.hehkubus_heat
             - input_boolean.hehkubus_schedule_enabled
+
+  - id: hehkubus_reset_ota_toggle
+    alias: "HehkuBus: Reset One-Shot OTA Trigger After Check-In"
+    trigger:
+      - platform: state
+        entity_id: sensor.hehkubus_last_seen
+    condition:
+      - condition: state
+        entity_id: input_boolean.hehkubus_ota_update
+        state: "on"
+    action:
+      - delay: "00:00:15"
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.hehkubus_ota_update
