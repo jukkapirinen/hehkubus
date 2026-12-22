@@ -1,14 +1,20 @@
 # HehkuBus
 
-Remote control and telemetry for a factory-installed **Webasto Thermo Top V** (`Standheizer`, coding `0030012`) in a **2011 VW Caddy (PQ35)** using an **ESP32-C3 (external Wi-Fi antenna)**, a **LINTTL3 (`SIT1021T`)** W-Bus transceiver, and a **SIMCom SIM808 (`BK-808 v2`)** 2G GSM/GPRS module.
+Remote control and telemetry for a factory-installed **Webasto Thermo Top V / VEVO** (`7N0 963 272 A`, `Standheizer`, VCDS coding `0030012` or `0031012`) in a **2011 VW Caddy (PQ35)** using an **ESP32-C3 (external Wi-Fi antenna)**, a **LINTTL3 (`SIT1021T`)** W-Bus transceiver, and a **SIMCom SIM808 (`BK-808 v2`)** 2G GSM/GPRS module.
 
 See [PLAN.md](PLAN.md) for the full hardware architecture, power budget, and installation roadmap.
+
+![HehkuBus Home Assistant Integration](assets/homeassistant.png)
 
 ---
 
 ## Features
 
-- **W-Bus Direct Control (`2400 baud, 8E1`):** Starts Parking Heat (`0x21`), sends `0x44` keep-alives every 10s, reads battery voltage / coolant temp / flame (`0x50 0x05`), operating state (`0x50 0x07`), and Webasto fault codes (`0x56 0x01`), and detects external stop/lockout. Cabin blower fan is handled automatically by the Webasto ECU over `Komfort-CAN`. *(Note: like commercial W-Bus controllers such as DANHAG and Webasto ThermoCall TC4, VW PQ35 Climatronic does not light the factory dash LED for Pin 2 starts — stop via Home Assistant, SMS `0`, or the optional cabin push-button on `GPIO 4`.)*
+- **W-Bus Direct Control (`2400 baud, 8E1`):** Starts Parking Heat (`0x21`), sends `0x44` keep-alives every 10s, reads battery voltage / coolant temp / flame (`0x50 0x05`), operating state (`0x50 0x07`), and Webasto fault codes (`0x56 0x01`), and detects external stop/lockout. Cabin blower fan is handled automatically by the Webasto ECU over `Komfort-CAN`.
+  - **Configurable W-Bus Start Mode (`wbus_mode` in Setup AP Portal / `secrets.h` / serial):**
+    - **`diag` (`0xF4`, default):** Works out-of-the-box with stock VW Module 18 coding **`0030012`** (zero fault codes; factory dash LED stays off, stop via Home Assistant, SMS `0`, or optional `GPIO 4` cabin button).
+    - **`telestart` (`0x24`):** Enables full **Climatronic dash LED & dash Stop button** integration (pressing the dash button stops heating and syncs Home Assistant to `idle`). Requires VW Module 18 VCDS coding **`0031012`** (Telestart enabled). *Note:* Because no physical VW RF receiver is connected, Module 18 will log harmless Priority-6 fault **`02245 - Connection; RF Remote Control (004 - No Signal/Communication)`** — it does not affect heating or MFD operation and can safely be ignored.
+  - *Other W-Bus start commands (documented for reference, not currently used):* `0x20` Generic ON (`WBUS_CMD_ON`), `0x22` Summer Ventilation (cabin fan only), `0x23` Supplemental Heat (*Zuheizer*, engine-running boost). HehkuBus uses `0x21` (Parking Heating / *Standheizung*).
 - **Hybrid Connectivity:** Tries **Home Wi-Fi first** (`5s` timeout) and automatically falls back to **SIM808 2G PPPoS** with native ESP32 TLS 1.2/1.3 (`Arduino-ESP32 v3 / pioarduino`).
 - **Home Assistant Integration — HACS ([`custom_components/hehkubus/`](custom_components/hehkubus/)):**
   - Multi-device UI setup via Config Flow (auto-generated or custom `webhook_id`, deterministic `sensor.<device_id>_command`)

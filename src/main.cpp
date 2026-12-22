@@ -360,6 +360,7 @@ void handleSerialCommand(String cmd) {
                                     runtimeCfg.haUrl.c_str(), runtimeCfg.haBearerToken.c_str(),
                                     runtimeCfg.haWebhookId.c_str(), runtimeCfg.deviceId.c_str());
                 netClient.setWifiEnabled(runtimeCfg.wifiEnabled);
+                wbusBus.setTelestartMode(runtimeCfg.wbusMode == "telestart");
             } else {
                 Serial.printf("[CFG] Unknown key '%s' (type 'cfg' to see keys)\n", k.c_str());
             }
@@ -464,6 +465,7 @@ void setup() {
                         runtimeCfg.haUrl.c_str(), runtimeCfg.haBearerToken.c_str(),
                         runtimeCfg.haWebhookId.c_str(), runtimeCfg.deviceId.c_str());
     netClient.setWifiEnabled(runtimeCfg.wifiEnabled);
+    wbusBus.setTelestartMode(runtimeCfg.wbusMode == "telestart");
 
     // Deliberate physical entry to Setup AP portal:
     // Hold GPIO 4 -> GND at power-on, OR tap RST and hold onboard BOOT (GPIO 9 on C3 / GPIO 0 on S2) for 3s.

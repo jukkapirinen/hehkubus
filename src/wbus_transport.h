@@ -20,6 +20,10 @@ public:
     void setSimulationMode(bool enabled);
     bool isSimulationMode() const { return _simEnabled; }
 
+    // Control mode: true = VW Telestart (0x24/0x21, coding 0031012), false = Diagnostic (0xF4/0x21)
+    void setTelestartMode(bool enabled) { _telestartMode = enabled; }
+    bool isTelestartMode() const { return _telestartMode; }
+
     // Send 25ms LOW / 25ms HIGH break pulse to wake the Webasto W-Bus ECU
     void sendWakeBreak();
 
@@ -48,7 +52,6 @@ private:
     int _slpPin;
     bool _active = false;
     bool _simEnabled = false;
-    uint8_t _activeAddr = wbus::ADDR_TO_HEATER;
-    uint8_t _activeCmd = wbus::CMD_PARKING_HEAT;
+    bool _telestartMode = false;
     wbus::MockHeater _mockHeater;
 };

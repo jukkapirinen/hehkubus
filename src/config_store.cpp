@@ -17,6 +17,18 @@ namespace {
 
 constexpr const char* NVS_NS = "hehkubus";
 
+bool isValidWbusMode(const String& m) {
+    return m == "telestart" || m == "diag";
+}
+
+#ifndef HEHKUBUS_WBUS_MODE
+#define HEHKUBUS_WBUS_MODE "diag"
+#endif
+
+inline const char* compiledWbusMode() {
+    return HEHKUBUS_WBUS_MODE;
+}
+
 String maskSecret(const String& s) {
     if (s.length() == 0) return "(empty)";
     if (s.length() <= 6) return "***";
@@ -87,7 +99,8 @@ String buildConfigJson(const RuntimeConfig& cfg) {
     j += "  \"heat_min\": \"" + String(cfg.defaultHeatMin) + "\",\n";
     j += "  \"ota_channel\": \"" + jsonEscape(cfg.otaChannel) + "\",\n";
     j += "  \"ota_url\": \"" + jsonEscape(cfg.otaBaseUrl) + "\",\n";
-    j += "  \"ota_token\": \"" + jsonEscape(cfg.otaToken) + "\"\n";
+    j += "  \"ota_token\": \"" + jsonEscape(cfg.otaToken) + "\",\n";
+    j += "  \"wbus_mode\": \"" + jsonEscape(cfg.wbusMode) + "\"\n";
     j += "}\n";
     return j;
 }
@@ -114,6 +127,10 @@ void ConfigStore::load(RuntimeConfig& out) {
         out.otaChannel = "main";
     }
     out.otaToken = prefs.getString("ota_tok", "");
+    out.wbusMode = prefs.getString("wbus_mode", compiledWbusMode());
+    if (!isValidWbusMode(out.wbusMode)) {
+        out.wbusMode = "diag";
+    }
     out.defaultHeatMin = prefs.getUChar("heat_min", config::DEFAULT_HEAT_MINUTES);
     if (out.defaultHeatMin < 5 || out.defaultHeatMin > 60) {
         out.defaultHeatMin = config::DEFAULT_HEAT_MINUTES;
@@ -146,6 +163,7 @@ void ConfigStore::save(const RuntimeConfig& cfg) {
     prefs.putString("ota_url", cfg.otaBaseUrl);
     prefs.putString("ota_ch", ota::isValidChannel(cfg.otaChannel.c_str()) ? cfg.otaChannel : "main");
     prefs.putString("ota_tok", cfg.otaToken);
+    prefs.putString("wbus_mode", isValidWbusMode(cfg.wbusMode) ? cfg.wbusMode : "diag");
     prefs.putUChar("heat_min", cfg.defaultHeatMin);
     prefs.putBool("wifi_en", cfg.wifiEnabled);
 
@@ -180,6 +198,12 @@ bool ConfigStore::setKey(RuntimeConfig& cfg, const String& key, const String& va
         cfg.otaChannel = value;
     } else if (key == "ota_token") {
         cfg.otaToken = value;
+    } else if (key == "wbus_mode") {
+        if (!isValidWbusMode(value)) {
+            Serial.println("[CFG] Invalid wbus_mode (must be 'telestart' or 'diag')");
+            return false;
+        }
+        cfg.wbusMode = value;
     } else if (key == "heat_min") {
         const int v = value.toInt();
         if (v < 5 || v > 60) {
@@ -222,6 +246,7 @@ void ConfigStore::printMasked(const RuntimeConfig& cfg) const {
     Serial.printf("  ota_channel : %s\n", cfg.otaChannel.c_str());
     Serial.printf("  ota_url     : %s\n", cfg.otaBaseUrl.length() ? cfg.otaBaseUrl.c_str() : "(empty)");
     Serial.printf("  ota_token   : %s\n", maskSecret(cfg.otaToken).c_str());
+    Serial.printf("  wbus_mode   : %s\n", cfg.wbusMode.c_str());
     Serial.println("  Edit: set <key> <value> | cfg reset | portal");
     Serial.println("----------------------------------------");
 }
@@ -287,12 +312,21 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         addField("GPRS APN", "apn", cfg.gprsApn);
         addField("Default Heat Duration (5-60 min)", "heat_min", String(cfg.defaultHeatMin), "number");
 
+        html += "<label title='diag (0xF4): works on stock coding 0030012. telestart (0x24): requires VCDS coding 0031012 for dash LED &amp; Stop button; harmless fault 02245 can be ignored.'>W-Bus Start Mode<select name='wbus_mode'>";
+        html += String("<option value='diag'") + (cfg.wbusMode == "diag" ? " selected" : "") + ">diag (0xF4) — Default, stock VW coding 0030012</option>";
+        html += String("<option value='telestart'") + (cfg.wbusMode == "telestart" ? " selected" : "") + ">telestart (0x24) — VW coding 0031012 (Dash LED + Stop)</option>";
+        html += "</select></label>";
+        html += "<div style='font-size:12px;color:#888;margin-top:4px;line-height:1.4'>";
+        html += "<b>diag (0xF4):</b> Default; works with stock coding <code>0030012</code> (dash LED stays off).<br>";
+        html += "<b>telestart (0x24):</b> Enables dash LED &amp; Stop button. Requires VCDS Module 18 coding <code>0031012</code> ";
+        html += "(harmless Priority-6 fault <code>02245 - RF Remote Control No Signal</code> will be stored since no physical RF receiver is installed — safe to ignore).</div>";
+
         html += "<label>OTA Channel<select name='ota_ch'>";
         html += String("<option value='main'") + (cfg.otaChannel == "main" ? " selected" : "") + ">main (stable)</option>";
         html += String("<option value='test'") + (cfg.otaChannel == "test" ? " selected" : "") + ">test (beta)</option>";
         html += "</select></label>";
 
-        addField("OTA Manifest Base URL (GitLab Releases/Pages)", "ota_url", cfg.otaBaseUrl);
+        addField("OTA Manifest Base URL (GitHub Releases)", "ota_url", cfg.otaBaseUrl);
         addField("OTA Token (private repo only; blank to keep)", "ota_tok", "", "password");
 
         html += "<button type='submit'>Save & Reboot</button></form>";
@@ -371,6 +405,7 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         if (extractJsonField(body, "ota_channel", v) && ota::isValidChannel(v.c_str())) cfg.otaChannel = v;
         if (extractJsonField(body, "ota_url", v)) cfg.otaBaseUrl = v;
         if (extractJsonField(body, "ota_token", v) && v.length() > 0) cfg.otaToken = v;
+        if (extractJsonField(body, "wbus_mode", v) && isValidWbusMode(v)) cfg.wbusMode = v;
 
         save(cfg);
         server.send(200, "text/html", "<h2>Config Imported! Rebooting HehkuBus...</h2>");
@@ -395,6 +430,9 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         }
         if (server.hasArg("ota_url")) cfg.otaBaseUrl = server.arg("ota_url");
         if (server.hasArg("ota_tok") && server.arg("ota_tok").length() > 0) cfg.otaToken = server.arg("ota_tok");
+        if (server.hasArg("wbus_mode") && isValidWbusMode(server.arg("wbus_mode"))) {
+            cfg.wbusMode = server.arg("wbus_mode");
+        }
 
         save(cfg);
         server.send(200, "text/html", "<h2>Saved! Rebooting HehkuBus...</h2>");
