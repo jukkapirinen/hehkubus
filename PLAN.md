@@ -2,7 +2,7 @@
 
 ## 1. Project Overview
 
-Remote control and telemetry for a factory-installed **Webasto Thermo Top V (`Standheizer`, coding `0030012`)** in a **2011 VW Caddy (PQ35 platform)** using an **ESP32-C3**, a **LINTTL3 (SIT1021T)** W-Bus transceiver, and a **SIMCom SIM808** GSM/GPRS module.
+Remote control and telemetry for a factory-installed **Webasto Thermo Top V / VEVO (`7N0 963 272 A`, `Standheizer`, VCDS coding `0030012` or `0031012`)** in a **2011 VW Caddy (PQ35 platform)** using an **ESP32-C3**, a **LINTTL3 (SIT1021T)** W-Bus transceiver, and a **SIMCom SIM808** GSM/GPRS module.
 
 - **Heater Control:** W-Bus (`2400 baud, 8E1`, XOR checksum) on **Pin 2** of the 8-pin heater connector (`1J0 973 714`). *(Cable already installed on Pin 2.)*
 - **Cabin Blower:** Handled automatically by the factory Webasto ECU (`J364`) over `Komfort-CAN` to the HVAC unit. No external `K3` blower relay, `IPCU` PWM module, or Webasto software upgrade is required.
@@ -25,7 +25,10 @@ Remote control and telemetry for a factory-installed **Webasto Thermo Top V (`St
 ### Logical Pin Mapping (Reference)
 
 - **W-Bus (`UART1`, 2400 8E1):** `ESP32 GPIO 21 (TX)` → `LINTTL3 TX` | `ESP32 GPIO 20 (RX)` ← `LINTTL3 RX` | `ESP32 GPIO 10` → `LINTTL3 SLP` *(verified straight-through `TX→TX`/`RX←RX` on `SIT1021T`; all three LINTTL3 logic pins pull up to 5V — use bi-directional MOSFET level shifters on `TXI↔TXO` channels; for Phase 1 PoC, `SLP` can be left unconnected so `LINTTL3` stays awake)*.
-- **PoC Trigger Input & Status LED:** `ESP32 GPIO 4` (`INPUT_PULLUP`) — short to `GND` to trigger heating during Phase 1 bench/car PoC testing. Onboard blue LED on `ESP32 GPIO 8` (active-HIGH) = OFF when idle, bright ON when Webasto heating is active.
+- **Cabin Push-Button, Setup Button & Status LED:**
+  - `ESP32 GPIO 4` (`INPUT_PULLUP`) — optional momentary cabin push-button to `GND`: toggles heating ON (`heat_min`, default 30 min) or stops any active HA/SMS/manual session and syncs Home Assistant.
+  - `ESP32 GPIO 9` (onboard `BOOT` on ESP32-C3; `GPIO 0` on ESP32-S2 Mini) — tap `RST`, then hold for 3s to open the `HehkuBus-Setup` AP portal (also supported via `GPIO 4 → GND` at boot).
+  - `ESP32 GPIO 8` (onboard blue LED, active-HIGH) = OFF when idle, solid ON while heating or while the Setup AP portal is active.
 - **SIM808 (`UART0`, 9600 fixed via `AT+IPR=9600`):** `CN1` header pins: `PIN5 RXD ← ESP32 GPIO 6`, `PIN4 TXD → ESP32 GPIO 5` *(RTC wake-capable pin `0–5` — verified waking ESP32-C3 from deep sleep on incoming Call/SMS)*, `PIN0 SLEEP (DTR via R124) ← ESP32 GPIO 3` *(non-strapping RTC pin held LOW via `gpio_hold_en` for `AT+CSCLK=0` TXD-wake idle; avoid `GPIO 2` boot-strapping pin)*, `PIN3 PWRKEY` (shorted to GND via R104 by default).
 - **Common Ground:** `ESP32-C3 GND`, `LINTTL3 GND`, `SIM808 GND`, and vehicle chassis ground tied together.
 
@@ -90,14 +93,15 @@ The `ESP32-C3` spends most of its time in deep sleep (`~40 µA`), while the `SIM
     - Verifies whitelisted sender and executes `START 30`, `STOP`, or `STATUS` directly over W-Bus.
 4. **Active Heating Loop:**
     - Drives `LINTTL3 SLP HIGH` and turns `GPIO 8` blue LED ON.
-    - Sends W-Bus **Parking Heat (`0x21`)** + duration, followed by **keep-alive (`0x44`)** every 10 seconds.
-    - Polls W-Bus `0x50 0x07` (operating state) to detect external stop / cooldown / lockout (`0x01`/`0x04`/`0x13`/`0x14`) and stops `0x44` keep-alives cleanly.
-    - Reports running state, battery voltage, and coolant temp back to Home Assistant, then returns to deep sleep when finished.
+    - Sends W-Bus **Parking Heat (`0x21`)** + duration using configurable `wbus_mode` (`diag` `0xF4` default for stock `0030012`, or `telestart` `0x24` for VCDS `0031012` with full Climatronic dash LED & Stop button support), followed by **keep-alive (`0x44`)** every 10 seconds.
+    - Polls W-Bus `0x50 0x07` (operating state, `0x00..0x62`) before keep-alives to detect dash-button stop / cooldown / lockout cleanly, reads `0x50 0x05` (with wake-break retry for idle telemetry) and `0x56 0x01` (Webasto fault codes), and polls Home Assistant every 60s for remote Stop commands.
+    - Reports running state, battery voltage, coolant temp, operating state, fault code, RSSI, and firmware version back to Home Assistant, then returns to deep sleep when finished.
 
-- **Home Assistant Integration (`home_assistant/hehkubus_package.yaml`):**
-    - **Zero-admin telemetry:** ESP32 POSTs JSON to `/api/webhook/<HA_WEBHOOK_ID>` (trigger-based template sensor `sensor.hehkubus_webasto`).
-    - **Non-admin command poll:** ESP32 GETs `/api/states/sensor.hehkubus_command` using a dedicated non-admin `hehkubus` HA user token (computes `start` / `stop` / `none`, `duration`, and `sleep_sec` from `input_boolean.hehkubus_heat` and `input_datetime.hehkubus_departure`).
-    - **Two-way HA toggle sync:** Automations sync `input_boolean.hehkubus_heat` ON when heating starts (including via SMS) and OFF when heating finishes.
+- **Home Assistant HACS Integration (`custom_components/hehkubus/`):**
+    - **Multi-device UI Config Flow:** Add multiple cars/bench units via UI with unique `device_id` slugs, custom brand icons (`custom_components/hehkubus/brand/`), and auto-generated or custom `webhook_id` (redacted in Diagnostics).
+    - **Zero-admin telemetry:** ESP32 POSTs JSON to `/api/webhook/<HA_WEBHOOK_ID>` (`local_only=False`).
+    - **Non-admin command poll:** ESP32 GETs `/api/states/sensor.<device_id>_command` using a dedicated non-admin HA user token (`start` / `stop` / `ota` / `none`, `duration`, `sleep_sec`, `ota_channel`).
+    - **Built-in state machine (zero HA automations required):** Syncs `switch.<id>_heat` on rising heating edge, resets both `switch.<id>_heat` and one-shot `switch.<id>_schedule_enabled` on heating stop, auto-resets one-shot `switch.<id>_ota_update` 15s after check-in, and exposes human-readable **Operating State** and **Fault** sensors.
 - **SMS Commands (case-insensitive, stored on SIM via `AT+CNMI=2,1` + `AT+CMGL="REC UNREAD"` so zero SMSes are lost during deep sleep):**
     - Start: `1`, `1 20`, `on`, `on 20`, `h`, `l`, `start`, `start 20` (5–60 min, default 30)
     - Stop: `0`, `off`, `x`, `stop`
@@ -119,12 +123,14 @@ The `ESP32-C3` spends most of its time in deep sleep (`~40 µA`), while the `SIM
     - Implemented and bench-verified **Home Wi-Fi first** (`5s` timeout, €0.00) + **Elisa 2G PPPoS fallback** (35s TLS timeout + auto-retry) talking to Home Assistant (`POST /api/webhook/...` + `GET /api/states/sensor.hehkubus_command`, both **`200 OK`** with non-admin HA user).
     - Verified **€0.00 incoming call wake** → HA `start`/`stop`, **case-insensitive SMS shortcuts** (`1`/`0`/`s`/`?`/`p`/`ha`) with automatic HA status sync, 2-minute live HA telemetry updates during heating, and W-Bus `0x50 0x07` external-stop/fault detection.
     - Verified **`AUTO_DEEP_SLEEP = true`** (30s cold-boot USB grace window), **`GPIO 5` RTC deep-sleep wake** on live Call/SMS, and **`AT+CSCLK=0` (`GPIO 3` LOW)** full-system standby draw (**`0.015A / 0.210W @ 14V`** on the soldered perfboard).
-- **Phase 3: GitHub/GitLab CI, Cabin Wiring, Power & Final Assembly — Next Step**
-    - Push clean local repository (`AGENTS.md`, `README.md`, `PLAN.md`, Gitleaks + custom PII secret-check CI, `include/secrets.h` gitignored) and verify CI passes all 3 native unit test suites + `esp32-c3` build.
-    - Remove lidded glovebox, verify true `Terminal 30` constant 12V (re-check after 30 min locked), wire 2-rail power (`6.8–7.0V` buck + `470 µF` cap for `BK-808 v2`; `5.0V` buck for `ESP32-C3` + shifter `HV`) behind a `T2.5A` inline fuse.
-    - Update 3D-printed enclosure for `ESP32-C3` + `LINTTL3` + `BK-808 v2` + antennas and mount behind the glovebox.
-- **Phase 4: Persistent Configuration (NVS) & GitLab OTA Updates (`main` / `test`) — Planned (Later)**
-    - **Persistent NVS Settings (`Preferences`):** Store Wi-Fi SSID/password, Home Assistant URL/token/webhook ID, whitelisted phone number(s), APN, default heating duration, OTA channel (`main` / `test`), and optional GitLab read-only Deploy Token in the ESP32-C3 `nvs` partition so settings survive both USB reflashing and OTA updates (seeding from `secrets.h` only if NVS is empty).
-    - **Configuration Interfaces:** On-demand `HehkuBus-Setup` Wi-Fi AP + lightweight web form (triggered via HA flag, SMS `config`, or `GPIO 4` on boot) plus USB serial `set` / `show` commands.
-    - **Dual-OTA Partition Table & Rollback:** Switch from `huge_app.csv` to a dual-OTA 4 MB layout (`~1.9 MB` `app0` + `~1.9 MB` `app1` + `nvs` + `otadata` — current firmware is `1.18 MB`, ~700 KB headroom) with automatic boot rollback enabled so a faulty `test` build reverts cleanly without removing the unit from behind the glovebox. *(Requires one USB flash to apply the new partition table.)*
-    - **GitLab Releases OTA Pipeline (`main` & `test`):** GitLab CI builds `firmware.bin` on `main` (stable) and `test` (beta) and publishes release assets + channel manifest (`version`, `url`, `sha256`). ESP32 triggers OTA over **Home Wi-Fi only** (triggered from Home Assistant channel/update control or SMS `ota`), verifies SHA-256, reboots into the new slot, and reports the running firmware version back to Home Assistant.
+- **Phase 3: GitHub CI, Cabin Wiring, Power & Final Assembly — ✅ DONE**
+    - Published clean repository (`AGENTS.md`, `README.md`, `PLAN.md`, Gitleaks + custom PII secret-check CI, `include/secrets.h` gitignored) passing all 5 native unit & simulated controller test suites (`pio test -e native`), `pytest`, and `esp32-c3` + `esp32-s2-mini` builds.
+    - Built PETG 2-bay 3D-printed enclosure (`enclosure/`), wired 2-rail power + `T2.5A` fuse + Pin 2 W-Bus in the 2011 VW Caddy, and verified live car operation.
+- **Phase 4: Persistent Configuration (NVS), Setup Portal & GitHub OTA Updates — ✅ DONE**
+    - **Persistent NVS Settings (`Preferences`):** Stores `device_id`, Wi-Fi, Home Assistant URL/token/webhook, comma-separated allowed phone(s), APN, `heat_min`, `wbus_mode` (`diag` `0xF4` / `telestart` `0x24`), `ota_channel` (`main` / `test`), and `ota_url` in NVS — auto-seeded from `secrets.h` on first boot so CI-built OTA updates never wipe credentials.
+    - **Configuration Interfaces:** On-demand `HehkuBus-Setup` Wi-Fi AP web portal (`http://192.168.4.1`, opened via `RST` + hold `BOOT` `GPIO 9` 3s, `GPIO 4` 3s, or serial `portal`) with password Show toggles, `hehkubus-config.json` export/import, local `.bin` upload, and VCDS `0031012` / `02245` guidance.
+    - **Dual-OTA Partition Table & GitHub Releases Pipeline:** 4 MB dual-OTA layout (`partitions_ota.csv`) with automatic boot rollback and Wi-Fi-only SHA-256 verified OTA via GitHub Actions rolling **`ota`** pre-release (`main` & `test` channels).
+- **Phase 5: Native HACS Integration, Unified Versioning & VW `0031012` Dash Sync — ✅ DONE (`v0.5.2`)**
+    - Replaced legacy YAML package with native HACS custom integration (`custom_components/hehkubus/`, local brand icons, 25 `pytest` tests, human-readable Webasto `0x00..0x62` Operating State and `0x56 0x01` Fault sensors).
+    - Implemented unified SemVer versioning (`VERSION` == `manifest.json`, `scripts/version.py`, `vX.Y.Z` GitHub Releases for HACS alongside rolling `ota` pre-release).
+    - Verified VW `7N0 963 272 A` coding **`0031012` + `wbus_mode = telestart` (`0x24`)** live on the Caddy: Climatronic dash LED lights up and the factory dash Stop button shuts down heating cleanly (harmless Priority-6 VCDS fault `02245` can be ignored).
