@@ -78,7 +78,12 @@ public:
     bool readBasicSensors(int16_t* outCoolantC, uint16_t* outBattMv, bool* outFlame) override {
         wbus::Frame reply;
         if (!wbusBus.readSensor(wbus::SENSOR_BASIC, reply)) {
-            return false;
+            // Webasto ECU may be asleep on an idle check-in: send wake break and retry once
+            wbusBus.sendWakeBreak();
+            delay(50);
+            if (!wbusBus.readSensor(wbus::SENSOR_BASIC, reply)) {
+                return false;
+            }
         }
         const wbus::BasicSensors s = wbus::decodeBasicSensors(reply);
         if (!s.valid) {
