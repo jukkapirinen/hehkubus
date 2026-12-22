@@ -48,6 +48,5 @@ private:
     int _slpPin;
     bool _active = false;
     bool _simEnabled = false;
-    bool _activeTelestart = false;
     wbus::MockHeater _mockHeater;
 };

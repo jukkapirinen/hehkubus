@@ -427,14 +427,15 @@ void pollTriggerPin() {
                       stableTrigger ? "SHORTED TO GND (HEAT ON)" : "OPEN (HEAT OFF)");
 
         if (stableTrigger) {
+            // Momentary cabin button press on GPIO 4 -> GND toggles heating ON/OFF
+            // (stops any active HA/SMS/manual session, or starts for runtimeCfg.defaultHeatMin).
             serialOverride = false;
-            if (!controller.isHeating()) {
-                controller.beginHeating(config::DEFAULT_HEAT_MINUTES, now);
-            }
-        } else {
-            if (controller.isHeating() && !serialOverride) {
+            if (controller.isHeating()) {
                 controller.endHeating(true);
+            } else {
+                controller.beginHeating(runtimeCfg.defaultHeatMin, now);
             }
+            haAdapter.pushTelemetry(controller.collectTelemetry("manual"));
         }
     }
 }
