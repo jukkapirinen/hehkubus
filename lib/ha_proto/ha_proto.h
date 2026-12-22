@@ -19,6 +19,9 @@ struct Telemetry {
     bool flame = false;
     bool heatingActive = false;
     uint8_t opState = 0;
+    bool hasErrors = false;
+    uint8_t errCode = 0;
+    uint8_t errCount = 0;
     int8_t rssi = 0;
     const char* netType = "none";      // "wifi" | "gprs" | "none"
     const char* wakeReason = "boot";   // "boot" | "timer" | "call" | "sms" | "manual"

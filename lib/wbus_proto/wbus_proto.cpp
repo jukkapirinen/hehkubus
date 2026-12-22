@@ -37,21 +37,30 @@ size_t buildFrame(uint8_t header,
     return totalLen;
 }
 
-size_t buildStartParkingHeat(uint8_t durationMinutes, uint8_t* outBuf, size_t outBufCap) {
-    return buildFrame(ADDR_TO_HEATER, CMD_PARKING_HEAT, &durationMinutes, 1, outBuf, outBufCap);
+size_t buildStartParkingHeat(uint8_t durationMinutes, uint8_t* outBuf, size_t outBufCap, uint8_t header) {
+    return buildFrame(header, CMD_PARKING_HEAT, &durationMinutes, 1, outBuf, outBufCap);
 }
 
-size_t buildKeepAlive(uint8_t activeCommand, uint8_t* outBuf, size_t outBufCap) {
+size_t buildTelestartStart(uint8_t durationMinutes, uint8_t* outBuf, size_t outBufCap) {
+    return buildFrame(ADDR_TELESTART_TO_HEATER, CMD_TELESTART_ON, &durationMinutes, 1, outBuf, outBufCap);
+}
+
+size_t buildKeepAlive(uint8_t activeCommand, uint8_t* outBuf, size_t outBufCap, uint8_t header) {
     const uint8_t payload[2] = {activeCommand, 0x00};
-    return buildFrame(ADDR_TO_HEATER, CMD_KEEPALIVE, payload, sizeof(payload), outBuf, outBufCap);
+    return buildFrame(header, CMD_KEEPALIVE, payload, sizeof(payload), outBuf, outBufCap);
 }
 
-size_t buildStop(uint8_t* outBuf, size_t outBufCap) {
-    return buildFrame(ADDR_TO_HEATER, CMD_STOP, nullptr, 0, outBuf, outBufCap);
+size_t buildStop(uint8_t* outBuf, size_t outBufCap, uint8_t header) {
+    return buildFrame(header, CMD_STOP, nullptr, 0, outBuf, outBufCap);
 }
 
 size_t buildReadSensor(uint8_t sensorIndex, uint8_t* outBuf, size_t outBufCap) {
     return buildFrame(ADDR_TO_HEATER, CMD_READ_SENSOR, &sensorIndex, 1, outBuf, outBufCap);
+}
+
+size_t buildReadErrors(uint8_t* outBuf, size_t outBufCap) {
+    const uint8_t sub = ERROR_SUBCMD_LIST;
+    return buildFrame(ADDR_TO_HEATER, CMD_READ_ERRORS, &sub, 1, outBuf, outBufCap);
 }
 
 size_t stripTxEcho(const uint8_t* txBuf,
@@ -135,6 +144,22 @@ BasicSensors decodeBasicSensors(const Frame& frame) {
     return s;
 }
 
+ErrorSummary decodeErrorSummary(const Frame& frame) {
+    ErrorSummary e;
+    // Expected: ACK command 0xD6 (0x56 | 0x80), payload[0] == 0x01, payload[1] == count,
+    // followed by (code, flags) pairs when count > 0.
+    if (!frame.valid || frame.command != (CMD_READ_ERRORS | 0x80)) {
+        return e;
+    }
+    if (frame.payloadLen < 2 || frame.payload[0] != ERROR_SUBCMD_LIST) {
+        return e;
+    }
+    e.count = frame.payload[1];
+    e.latestCode = (e.count > 0 && frame.payloadLen >= 3) ? frame.payload[2] : 0;
+    e.valid = true;
+    return e;
+}
+
 const char* operatingStateName(uint8_t state) {
     switch (state) {
         case 0x00: return "Burn out / Off";
@@ -173,19 +198,28 @@ size_t MockHeater::handleRequest(const uint8_t* reqBuf,
                                  size_t reqLen,
                                  uint8_t* outBuf,
                                  size_t outBufCap) {
-    const Frame req = parseFrame(reqBuf, reqLen, ADDR_TO_HEATER);
+    if (reqBuf == nullptr || reqLen < 4) {
+        return 0;
+    }
+    const uint8_t hdr = reqBuf[0];
+    if (hdr != ADDR_TO_HEATER && hdr != ADDR_TELESTART_TO_HEATER && hdr != ADDR_TIMER_TO_HEATER) {
+        return 0;
+    }
+    const Frame req = parseFrame(reqBuf, reqLen, hdr);
     if (!req.valid) {
         return 0;
     }
 
+    const uint8_t replyHdr = replyAddressFor(hdr);
     const uint8_t ackCmd = static_cast<uint8_t>(req.command | 0x80);
 
     switch (req.command) {
+        case CMD_TELESTART_ON:
         case CMD_PARKING_HEAT: {
             _running = true;
             _tick = 1;
             const uint8_t minutes = (req.payloadLen >= 1) ? req.payload[0] : 30;
-            return buildFrame(ADDR_FROM_HEATER, ackCmd, &minutes, 1, outBuf, outBufCap);
+            return buildFrame(replyHdr, ackCmd, &minutes, 1, outBuf, outBufCap);
         }
 
         case CMD_KEEPALIVE: {
@@ -201,13 +235,18 @@ size_t MockHeater::handleRequest(const uint8_t* reqBuf,
                 (req.payloadLen >= 1) ? req.payload[0] : CMD_PARKING_HEAT,
                 0x00,
             };
-            return buildFrame(ADDR_FROM_HEATER, ackCmd, payload, sizeof(payload), outBuf, outBufCap);
+            return buildFrame(replyHdr, ackCmd, payload, sizeof(payload), outBuf, outBufCap);
         }
 
         case CMD_STOP: {
             _running = false;
             _tick = 0;
-            return buildFrame(ADDR_FROM_HEATER, ackCmd, nullptr, 0, outBuf, outBufCap);
+            return buildFrame(replyHdr, ackCmd, nullptr, 0, outBuf, outBufCap);
+        }
+
+        case CMD_READ_ERRORS: {
+            const uint8_t payload[2] = {ERROR_SUBCMD_LIST, 0x00};
+            return buildFrame(replyHdr, ackCmd, payload, sizeof(payload), outBuf, outBufCap);
         }
 
         case CMD_READ_SENSOR: {

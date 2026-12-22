@@ -36,6 +36,7 @@ public:
     bool sendKeepAlive(wbus::Frame& outReply, bool* outEchoSeen = nullptr);
     bool stopHeater(wbus::Frame& outReply, bool* outEchoSeen = nullptr);
     bool readSensor(uint8_t sensorIndex, wbus::Frame& outReply, bool* outEchoSeen = nullptr);
+    bool readErrors(wbus::Frame& outReply, bool* outEchoSeen = nullptr);
 
 private:
     void flushRx();

@@ -52,8 +52,9 @@ public:
         Serial.printf("\n[CTRL] >>> STARTING PARKING HEAT (%u min) <<<\n", static_cast<unsigned>(minutes));
         wbus::Frame reply;
         const bool ok = wbusBus.startParkingHeat(minutes, reply);
-        if (ok && reply.command == (wbus::CMD_PARKING_HEAT | 0x80)) {
-            Serial.println("[CTRL] Heater ACKed Parking Heat (0xA1)!");
+        if (ok && (reply.command == (wbus::CMD_PARKING_HEAT | 0x80) ||
+                   reply.command == (wbus::CMD_TELESTART_ON | 0x80))) {
+            Serial.printf("[CTRL] Heater ACKed Start (0x%02X)!\n", reply.command);
         } else {
             Serial.println("[CTRL] No 0xA1 ACK yet (will continue sending 0x44 keep-alive every 10s)");
         }
@@ -78,7 +79,12 @@ public:
     bool readBasicSensors(int16_t* outCoolantC, uint16_t* outBattMv, bool* outFlame) override {
         wbus::Frame reply;
         if (!wbusBus.readSensor(wbus::SENSOR_BASIC, reply)) {
-            return false;
+            // Webasto ECU may be asleep on an idle check-in: send wake break and retry once
+            wbusBus.sendWakeBreak();
+            delay(50);
+            if (!wbusBus.readSensor(wbus::SENSOR_BASIC, reply)) {
+                return false;
+            }
         }
         const wbus::BasicSensors s = wbus::decodeBasicSensors(reply);
         if (!s.valid) {
@@ -101,6 +107,20 @@ public:
             return true;
         }
         return false;
+    }
+
+    bool readErrors(uint8_t* outCount, uint8_t* outLatestCode) override {
+        wbus::Frame reply;
+        if (!wbusBus.readErrors(reply)) {
+            return false;
+        }
+        const wbus::ErrorSummary e = wbus::decodeErrorSummary(reply);
+        if (!e.valid) {
+            return false;
+        }
+        if (outCount) *outCount = e.count;
+        if (outLatestCode) *outLatestCode = e.latestCode;
+        return true;
     }
 };
 
@@ -407,14 +427,15 @@ void pollTriggerPin() {
                       stableTrigger ? "SHORTED TO GND (HEAT ON)" : "OPEN (HEAT OFF)");
 
         if (stableTrigger) {
+            // Momentary cabin button press on GPIO 4 -> GND toggles heating ON/OFF
+            // (stops any active HA/SMS/manual session, or starts for runtimeCfg.defaultHeatMin).
             serialOverride = false;
-            if (!controller.isHeating()) {
-                controller.beginHeating(config::DEFAULT_HEAT_MINUTES, now);
-            }
-        } else {
-            if (controller.isHeating() && !serialOverride) {
+            if (controller.isHeating()) {
                 controller.endHeating(true);
+            } else {
+                controller.beginHeating(runtimeCfg.defaultHeatMin, now);
             }
+            haAdapter.pushTelemetry(controller.collectTelemetry("manual"));
         }
     }
 }

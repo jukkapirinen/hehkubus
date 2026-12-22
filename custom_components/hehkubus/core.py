@@ -35,6 +35,77 @@ from .const import (
 
 _DEVICE_ID_RE = re.compile(DEVICE_ID_REGEX)
 
+WBUS_OP_STATE_NAMES: Dict[int, str] = {
+    0x00: "Burn out / Off",
+    0x01: "Deactivation",
+    0x02: "Burn out ADR",
+    0x03: "Burn out ramp",
+    0x04: "Off",
+    0x05: "Combustion (part load)",
+    0x06: "Combustion (full load)",
+    0x07: "Fuel supply",
+    0x08: "Combustion air fan start",
+    0x09: "Fuel supply (ramp)",
+    0x0A: "Glow plug start",
+    0x0B: "Flame stabilization",
+    0x0C: "Start ramp",
+    0x0D: "Pre-glow",
+    0x0E: "Ignition",
+    0x0F: "Flame detected",
+    0x10: "Full load",
+    0x11: "Part load",
+    0x12: "Control pause",
+    0x13: "Cool down",
+    0x14: "Control pause / Lockout",
+}
+
+WBUS_FAULT_CODE_NAMES: Dict[int, str] = {
+    0x00: "OK",
+    0x01: "ECU failure",
+    0x02: "No start",
+    0x03: "Flame failure",
+    0x04: "Supply voltage too high",
+    0x05: "Flame detector fault",
+    0x06: "Temperature sensor fault",
+    0x07: "Metering pump fault",
+    0x08: "Combustion air fan fault",
+    0x09: "Glow plug fault",
+    0x0A: "Overheating",
+    0x0B: "Circulation pump fault",
+    0x0C: "Heater lockout",
+    0x0E: "Overheat sensor fault",
+    0x11: "Undervoltage",
+    0x12: "No flame during start",
+    0x16: "ECU internal fault",
+    0x81: "No start (EOL)",
+    0x82: "Flame failure (EOL)",
+    0x87: "Heater lockout (permanent)",
+}
+
+
+def operating_state_name(op_state: Optional[int]) -> Optional[str]:
+    """Return a human-readable Webasto W-Bus operating state label."""
+    if op_state is None:
+        return None
+    code = int(op_state)
+    return WBUS_OP_STATE_NAMES.get(code, f"Unknown (0x{code:02X})")
+
+
+def fault_code_name(
+    err_code: Optional[int], err_count: Optional[int] = None
+) -> Optional[str]:
+    """Return a human-readable Webasto W-Bus fault code label."""
+    if err_code is None and err_count is None:
+        return None
+    if (err_count is not None and int(err_count) == 0) or (
+        err_code is not None and int(err_code) == 0
+    ):
+        return "OK"
+    if err_code is None:
+        return f"Fault ({int(err_count)} stored)"
+    code = int(err_code)
+    return WBUS_FAULT_CODE_NAMES.get(code, f"Fault 0x{code:02X}")
+
 
 def validate_device_id(value: str) -> str:
     """Return a validated device id or raise ``ValueError``."""
@@ -181,6 +252,8 @@ def parse_telemetry_payload(payload: dict, now_iso: str) -> dict:
         "flame": _as_bool(payload.get("flame", False)),
         "heating": _as_bool(payload.get("heating", False)),
         "op_state": _as_int(payload.get("op_state")),
+        "err_code": _as_int(payload.get("err_code")),
+        "err_count": _as_int(payload.get("err_count")),
         "rssi": _as_int(payload.get("rssi")),
         "net": _as_str(payload.get("net")),
         "wake": _as_str(payload.get("wake")),
@@ -208,6 +281,8 @@ class DeviceState:
     flame: bool = False
     heating: bool = False
     op_state: Optional[int] = None
+    err_code: Optional[int] = None
+    err_count: Optional[int] = None
     rssi: Optional[int] = None
     net: Optional[str] = None
     wake: Optional[str] = None
@@ -235,6 +310,8 @@ class DeviceState:
         self.flame = data["flame"]
         self.heating = data["heating"]
         self.op_state = data["op_state"]
+        self.err_code = data["err_code"]
+        self.err_count = data["err_count"]
         self.rssi = data["rssi"]
         self.net = data["net"]
         self.wake = data["wake"]
@@ -304,6 +381,10 @@ class DeviceState:
             "flame": self.flame,
             "heating": self.heating,
             "op_state": self.op_state,
+            "op_state_name": operating_state_name(self.op_state),
+            "err_code": self.err_code,
+            "err_count": self.err_count,
+            "err_name": fault_code_name(self.err_code, self.err_count),
             "rssi": self.rssi,
             "net": self.net,
             "wake": self.wake,

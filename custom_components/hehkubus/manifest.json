@@ -1,7 +1,7 @@
 {
   "domain": "hehkubus",
   "name": "HehkuBus",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "config_flow": true,
   "dependencies": ["webhook"],
   "codeowners": ["@jukkapirinen"],
