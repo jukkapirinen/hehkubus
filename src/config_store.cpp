@@ -267,7 +267,7 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
     server.on("/", HTTP_GET, [&]() {
         String html;
         html.reserve(2400);
-        html += "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>";
+        html += "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>";
         html += "<title>HehkuBus Setup</title><style>";
         html += "body{font-family:sans-serif;max-width:460px;margin:16px auto;padding:0 12px;background:#111;color:#eee}";
         html += "label{display:block;margin-top:10px;font-size:14px;color:#aaa}";
@@ -313,13 +313,13 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         addField("Default Heat Duration (5-60 min)", "heat_min", String(cfg.defaultHeatMin), "number");
 
         html += "<label title='diag (0xF4): works on stock coding 0030012. telestart (0x24): requires VCDS coding 0031012 for dash LED &amp; Stop button; harmless fault 02245 can be ignored.'>W-Bus Start Mode<select name='wbus_mode'>";
-        html += String("<option value='diag'") + (cfg.wbusMode == "diag" ? " selected" : "") + ">diag (0xF4) — Default, stock VW coding 0030012</option>";
-        html += String("<option value='telestart'") + (cfg.wbusMode == "telestart" ? " selected" : "") + ">telestart (0x24) — VW coding 0031012 (Dash LED + Stop)</option>";
+        html += String("<option value='diag'") + (cfg.wbusMode == "diag" ? " selected" : "") + ">diag (0xF4) - Default, stock VW coding 0030012</option>";
+        html += String("<option value='telestart'") + (cfg.wbusMode == "telestart" ? " selected" : "") + ">telestart (0x24) - VW coding 0031012 (Dash LED + Stop)</option>";
         html += "</select></label>";
         html += "<div style='font-size:12px;color:#888;margin-top:4px;line-height:1.4'>";
         html += "<b>diag (0xF4):</b> Default; works with stock coding <code>0030012</code> (dash LED stays off).<br>";
         html += "<b>telestart (0x24):</b> Enables dash LED &amp; Stop button. Requires VCDS Module 18 coding <code>0031012</code> ";
-        html += "(harmless Priority-6 fault <code>02245 - RF Remote Control No Signal</code> will be stored since no physical RF receiver is installed — safe to ignore).</div>";
+        html += "(harmless Priority-6 fault <code>02245 - RF Remote Control No Signal</code> will be stored since no physical RF receiver is installed - safe to ignore).</div>";
 
         html += "<label>OTA Channel<select name='ota_ch'>";
         html += String("<option value='main'") + (cfg.otaChannel == "main" ? " selected" : "") + ">main (stable)</option>";
@@ -341,7 +341,7 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         html += "<form method='POST' action='/update' enctype='multipart/form-data'>";
         html += "<input type='file' name='firmware' accept='.bin' required>";
         html += "<button type='submit' style='background:#805ad5'>Upload & Flash Firmware</button></form></body></html>";
-        server.send(200, "text/html", html);
+        server.send(200, "text/html; charset=utf-8", html);
     });
 
     server.on(
