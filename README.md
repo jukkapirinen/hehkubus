@@ -10,10 +10,11 @@ See [PLAN.md](PLAN.md) for the full hardware architecture, power budget, and ins
 
 - **W-Bus Direct Control (`2400 baud, 8E1`):** Starts Parking Heat (`0x21`), sends `0x44` keep-alives every 10s, reads battery voltage / coolant temp / flame (`0x50 0x05`), and detects external stop/lockout (`0x50 0x07`). Cabin blower fan is handled automatically by the Webasto ECU over `Komfort-CAN`.
 - **Hybrid Connectivity:** Tries **Home Wi-Fi first** (`5s` timeout) and automatically falls back to **SIM808 2G PPPoS** with native ESP32 TLS 1.2/1.3 (`Arduino-ESP32 v3 / pioarduino`).
-- **Home Assistant Integration ([`home_assistant/hehkubus_package.yaml`](home_assistant/hehkubus_package.yaml)):**
-  - Zero-admin telemetry via Webhook `POST /api/webhook/<HA_WEBHOOK_ID>`
-  - Non-admin command fetch via `GET /api/states/sensor.hehkubus_command`
-  - Manual toggle, duration slider, check-in interval slider, and one-shot departure schedule
+- **Home Assistant Integration — HACS ([`custom_components/hehkubus/`](custom_components/hehkubus/)):**
+  - Multi-device UI setup via Config Flow (auto-generated or custom `webhook_id`, deterministic `sensor.<device_id>_command`)
+  - Zero-admin telemetry via Webhook `POST /api/webhook/<HA_WEBHOOK_ID>` (`local_only=False`)
+  - Non-admin command fetch via `GET /api/states/sensor.<device_id>_command`
+  - Manual toggle, duration slider, check-in interval slider, one-shot departure schedule, OTA channel selector, and one-shot Wi-Fi OTA update trigger (auto-resets 15s after check-in)
 - **€0.00 Call Wake & Offline SMS Fallback:**
   - Whitelisted incoming call wakes ESP32-C3 from deep sleep via `SIM808 TXD` (`GPIO 5`), hangs up without answering, and immediately polls Home Assistant.
   - Whitelisted SMS commands work completely offline: `1 [min]` / `on [min]` / `start [min]`, `0` / `off` / `stop`, `s` / `status`, `p` / `ping`, `ha` / `sync`, `?` / `help`.
@@ -45,13 +46,17 @@ See [PLAN.md](PLAN.md) for the full hardware architecture, power budget, and ins
    ```
    Edit `include/secrets.h` with your phone number, carrier APN, Wi-Fi credentials, Home Assistant URL, non-admin Bearer token, and random Webhook ID. Never commit `include/secrets.h`.
 
-2. **Install Home Assistant package:**
-   Copy [`home_assistant/hehkubus_package.yaml`](home_assistant/hehkubus_package.yaml) to `/config/packages/hehkubus.yaml`, set the matching `webhook_id`, and reload Home Assistant.
+2. **Install Home Assistant integration (HACS):**
+   - In Home Assistant, open **HACS → Custom repositories**, add this repository URL with category **Integration**, install **HehkuBus**, and restart Home Assistant.
+   - Go to **Settings → Devices & Services → Add Integration → HehkuBus**.
+   - Enter your **Device Name**, **Device ID slug** (default `hehkubus`, lowercase `a-z0-9_`), and optional **Webhook ID** (leave blank to auto-generate).
+   - Copy the generated `hehkubus-config.json` snippet (`device_id` + `ha_webhook`, also viewable later via **Configure** / Options Flow; redacted in Diagnostics) into the ESP32 `HehkuBus-Setup` portal.
 
 3. **Run unit tests & build/flash firmware:**
    ```bash
-   # Run host-side unit tests (same as GitHub Actions CI)
+   # Run host-side firmware & HA integration tests (same as GitHub Actions CI)
    pio test -e native
+   pytest tests/test_hehkubus.py -v
 
    # Build and flash ESP32-C3 firmware
    pio run -e esp32-c3 -t upload
@@ -72,16 +77,30 @@ See [PLAN.md](PLAN.md) for the full hardware architecture, power budget, and ins
 ## Persistent NVS Config, Setup Web Portal & Multi-Device Support
 
 - All settings (`device_id`, Wi-Fi, Home Assistant URL/token/webhook, allowed phone, APN, default duration, `ota_channel`, `ota_url`) are stored in ESP32 **NVS (`Preferences`)** and **survive both USB reflashes and OTA updates**.
-- **Multiple cars / Webastos:** Set a unique `device_id` per unit (default `hehkubus` → `sensor.hehkubus_command`) and a unique `webhook_id` per car in Home Assistant.
+- **Multiple cars / Webastos:** Set a unique `device_id` per unit (default `hehkubus` → `sensor.hehkubus_command`) and add each device via **Settings → Devices & Services → Add Integration → HehkuBus** in Home Assistant.
 - **Setup AP Web Portal (`HehkuBus-Setup` @ `http://192.168.4.1`):**
   - Off by default during normal car operation — never starts accidentally.
   - **How to open:** Hold the setup button for **3 seconds at power-on/reset** (`GPIO 4` → `GND` on ESP32-C3; onboard **`0` / `BOOT`** button on ESP32-S2 Mini & LILYGO T-A7670E), or type `portal` over USB serial.
-  - Includes **`Export hehkubus-config.json`** and **`Import JSON & Reboot`** for 5-second backup/cloning across devices, and auto-closes after **5 minutes** if unused.
+  - Includes **`Export hehkubus-config.json`**, **`Import JSON & Reboot`**, and local **`.bin` firmware upload**, and auto-closes after **5 minutes** if unused.
 
 ---
 
-## Wireless OTA Updates (GitLab Releases `main` / `test`)
+## Wireless OTA Updates (GitHub Releases `main` / `test`)
 
 - Uses a **4 MB dual-OTA partition table** (`partitions_ota.csv`: two `1.92 MB` app slots + `nvs` + `otadata`) with **automatic boot rollback** if a `test` build ever fails to boot.
-- [`.gitlab-ci.yml`](.gitlab-ci.yml) runs Gitleaks secret checks, all native unit & simulated controller tests (`pio test -e native`), and publishes signed SHA-256 manifests (`manifest-<channel>-<board>.json`) + binaries to GitLab Generic Package Registry on `main` and `test`.
-- **Wi-Fi only** (never downloads firmware over 2G). Trigger from Home Assistant (`input_select.hehkubus_ota_channel` + `input_boolean.hehkubus_ota_update`) or via serial `ota [main|test]`.
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs Gitleaks secret checks, all native firmware & HACS unit tests (`pio test -e native` + `pytest`), and publishes SHA-256 manifests (`manifest-<channel>-<board>.json`) + binaries to GitHub Releases (`ota` tag) on `main` and `test`.
+- **Wi-Fi only** (never downloads firmware over 2G). Trigger from Home Assistant (`select.<device_id>_ota_channel` + `switch.<device_id>_ota_update`) or via serial `ota [main|test]`.
+
+---
+
+## Versioning & Releases
+
+Firmware and the HACS Home Assistant integration share a single SemVer version stored in [`VERSION`](VERSION) and [`custom_components/hehkubus/manifest.json`](custom_components/hehkubus/manifest.json) (enforced by CI and `pytest`):
+
+- **Bump `Z` (`0.5.0` → `0.5.1`) — Compatible update:** Firmware-only or HACS-only fix/feature. You only need to update whichever side changed; firmware and HACS remain compatible across the same `0.Y.x` series.
+- **Bump `Y` (`0.5.x` → `0.6.0`) — Breaking / protocol change:** Webhook JSON, command sensor attributes, or OTA manifest format changed — update **both** firmware and HACS together.
+
+### Build & Release Channels
+- **Local USB builds (`pio run`):** Automatically read `VERSION` via [`scripts/version.py`](scripts/version.py) → `0.5.0-local.<sha7>`.
+- **Rolling branch builds (`main` / `test`):** CI builds `0.5.0-main.<sha7>` / `0.5.0-test.<sha7>` and publishes OTA binaries + manifests to the rolling **`ota`** GitHub Release (marked **pre-release** so HACS tracks only SemVer releases).
+- **Tagged releases (`vX.Y.Z`):** Pushing a matching tag (e.g. `git tag v0.5.0 && git push --tags`) builds clean `0.5.0` firmware, publishes a GitHub Release `v0.5.0` (picked up automatically by **HACS**), and updates the `main` OTA manifest.
