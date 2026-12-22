@@ -80,7 +80,7 @@ See [PLAN.md](PLAN.md) for the full hardware architecture, power budget, and ins
 - **Multiple cars / Webastos:** Set a unique `device_id` per unit (default `hehkubus` → `sensor.hehkubus_command`) and add each device via **Settings → Devices & Services → Add Integration → HehkuBus** in Home Assistant.
 - **Setup AP Web Portal (`HehkuBus-Setup` @ `http://192.168.4.1`):**
   - Off by default during normal car operation — never starts accidentally.
-  - **How to open:** Hold the setup button for **3 seconds at power-on/reset** (`GPIO 4` → `GND` on ESP32-C3; onboard **`0` / `BOOT`** button on ESP32-S2 Mini & LILYGO T-A7670E), or type `portal` over USB serial.
+  - **How to open:** Tap **`RST`** then hold the onboard **`BOOT`** button for **3 seconds** until the blue LED turns solid ON (`GPIO 9` on ESP32-C3; `GPIO 0` on ESP32-S2 Mini — or hold `GPIO 4` → `GND` on ESP32-C3), or type `portal` over USB serial.
   - Includes **`Export hehkubus-config.json`**, **`Import JSON & Reboot`**, and local **`.bin` firmware upload**, and auto-closes after **5 minutes** if unused.
 
 ---

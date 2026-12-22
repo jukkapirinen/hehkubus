@@ -22,6 +22,7 @@ constexpr int PIN_SIM_SLEEP = 33;
 constexpr uint32_t SIM_BAUD = 9600;
 
 constexpr int PIN_TRIGGER = 0;       // S2 Mini onboard BOOT button (active-LOW)
+constexpr int PIN_SETUP_BTN = 0;     // S2 Mini onboard BOOT button (Setup AP hold)
 constexpr int PIN_STATUS_LED = 15;   // S2 Mini onboard blue LED (active-HIGH)
 #else
 // Final soldered car pinout for ESP32-C3 SuperMini
@@ -38,6 +39,7 @@ constexpr uint32_t SIM_BAUD = 9600;  // Fixed via AT+IPR=9600
 
 // Optional manual trigger (active-LOW: short to GND to heat) & status LED
 constexpr int PIN_TRIGGER = 4;
+constexpr int PIN_SETUP_BTN = 9;     // ESP32-C3 onboard BOOT button (hold after RST for Setup AP)
 constexpr int PIN_STATUS_LED = 8;    // ESP32-C3 onboard blue LED (active-HIGH)
 #endif
 
