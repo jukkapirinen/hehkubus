@@ -6,7 +6,7 @@ namespace config {
 
 // Firmware version & OTA channel defaults (overridable via build flags in CI)
 #ifndef HEHKUBUS_FW_VERSION
-#define HEHKUBUS_FW_VERSION "0.5.1"
+#define HEHKUBUS_FW_VERSION "0.5.2"
 #endif
 constexpr const char* FW_VERSION = HEHKUBUS_FW_VERSION;
 
