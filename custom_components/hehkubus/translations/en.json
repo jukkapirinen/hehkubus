@@ -1,0 +1,96 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "HehkuBus device",
+        "description": "Connect a HehkuBus ESP32 heater controller. The device id is used for entity ids and must be unique.",
+        "data": {
+          "device_id": "Device id",
+          "device_name": "Device name",
+          "webhook_id": "Webhook id"
+        },
+        "data_description": {
+          "device_id": "Short identifier without spaces, for example the name of your parking spot heater.",
+          "device_name": "Friendly name shown in Home Assistant.",
+          "webhook_id": "Identifier of the Home Assistant webhook the ESP32 posts its telemetry to. Leave blank to auto-generate."
+        }
+      },
+      "setup_info": {
+        "title": "Finish the ESP32 setup",
+        "description": "Use these values in the HehkuBus-Setup portal:\n\nDevice ID: `{device_id}`\nWebhook ID: `{webhook_id}`\n\n`hehkubus-config.json`:\n```json\n{config_json}\n```"
+      }
+    },
+    "abort": {
+      "already_configured": "A HehkuBus device with this device id is already configured."
+    },
+    "error": {
+      "invalid_device_id": "Invalid device id. Use lowercase letters, digits, and underscores only.",
+      "webhook_id_in_use": "This webhook id is already used by another HehkuBus device."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "HehkuBus options",
+        "description": "Device ID: `{device_id}`\nWebhook ID: `{webhook_id}`\n\n`hehkubus-config.json`:\n```json\n{config_json}\n```"
+      }
+    },
+    "abort": {
+      "already_configured": "A HehkuBus device with this device id is already configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "webasto": {
+        "name": "Webasto"
+      },
+      "command": {
+        "name": "Command"
+      },
+      "battery_voltage": {
+        "name": "Battery Voltage"
+      },
+      "coolant_temperature": {
+        "name": "Coolant Temperature"
+      },
+      "rssi": {
+        "name": "Signal (RSSI)"
+      },
+      "firmware": {
+        "name": "Firmware"
+      },
+      "last_seen": {
+        "name": "Last Seen"
+      }
+    },
+    "switch": {
+      "heat": {
+        "name": "Heat"
+      },
+      "schedule_enabled": {
+        "name": "Departure Schedule"
+      },
+      "ota_update": {
+        "name": "OTA Update"
+      }
+    },
+    "number": {
+      "duration": {
+        "name": "Heating Duration"
+      },
+      "poll_interval": {
+        "name": "Check-In Interval"
+      }
+    },
+    "time": {
+      "departure": {
+        "name": "Departure Time"
+      }
+    },
+    "select": {
+      "ota_channel": {
+        "name": "OTA Channel"
+      }
+    }
+  }
+}
