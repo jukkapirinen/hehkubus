@@ -6,3 +6,5 @@ include/secrets.h
 *.map
 .DS_Store
 Thumbs.db
+.pytest_cache/
+__pycache__/

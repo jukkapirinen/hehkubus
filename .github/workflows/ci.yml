@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main, test]
+    tags:
+      - 'v*.*.*'
   pull_request:
     branches: [main, test]
   workflow_dispatch:
@@ -91,12 +93,6 @@ jobs:
                   if not re.search(rf'constexpr\s+const\s+char\*\s+{key}\s*=\s*"";', ex_text):
                       errors.append(f"include/secrets.h.example: {key} must be empty \"\" in template")
 
-          ha = Path("home_assistant/hehkubus_package.yaml")
-          if ha.is_file():
-              ha_text = ha.read_text(encoding="utf-8")
-              if "webhook_id: !secret hehkubus_webhook_id" not in ha_text:
-                  errors.append("home_assistant/hehkubus_package.yaml: webhook_id must use !secret hehkubus_webhook_id")
-
           if errors:
               print("SECRET CHECK FAILED:")
               for e in errors:
@@ -132,16 +128,57 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
+      - name: Verify VERSION, manifest.json, and release tag consistency
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          ver = Path("VERSION").read_text(encoding="utf-8").strip()
+          if not re.fullmatch(r"\d+\.\d+\.\d+", ver):
+              print(f"ERROR: VERSION must be SemVer X.Y.Z, got {ver!r}")
+              sys.exit(1)
+
+          manifest = json.loads(Path("custom_components/hehkubus/manifest.json").read_text(encoding="utf-8"))
+          if manifest.get("version") != ver:
+              print(f"ERROR: manifest.json version ({manifest.get('version')!r}) != VERSION ({ver!r})")
+              sys.exit(1)
+
+          if os.environ.get("GITHUB_REF_TYPE") == "tag":
+              tag = os.environ.get("GITHUB_REF_NAME", "")
+              if tag != f"v{ver}":
+                  print(f"ERROR: Git tag {tag!r} must match VERSION 'v{ver}'")
+                  sys.exit(1)
+
+          print(f"Version consistency OK: {ver}")
+          PY
+
+      - name: Run Home Assistant integration unit tests
+        run: |
+          pip install --upgrade pytest
+          pytest tests/test_hehkubus.py -v
+
       - name: Run native unit & simulated controller tests
         run: pio test -e native
 
       - name: Build ESP32-C3 and ESP32-S2 Mini firmware + OTA manifests
         run: |
-          CHANNEL="test"
-          if [ "${GITHUB_REF_NAME}" = "main" ]; then CHANNEL="main"; fi
+          BASE_VER="$(tr -d '[:space:]' < VERSION)"
           SHORT_SHA="${GITHUB_SHA::7}"
-          FW_VER="${CHANNEL}-${SHORT_SHA}"
-          echo "Building HehkuBus ${FW_VER}..."
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            CHANNEL="main"
+            FW_VER="${BASE_VER}"
+          elif [ "${GITHUB_REF_NAME}" = "main" ]; then
+            CHANNEL="main"
+            FW_VER="${BASE_VER}-main.${SHORT_SHA}"
+          else
+            CHANNEL="test"
+            FW_VER="${BASE_VER}-test.${SHORT_SHA}"
+          fi
+          echo "Building HehkuBus ${FW_VER} (channel=${CHANNEL})..."
           PLATFORMIO_BUILD_FLAGS="-D HEHKUBUS_FW_VERSION=\\\"${FW_VER}\\\"" pio run -e esp32-c3 -e esp32-s2-mini
           mkdir -p dist
           BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/ota"
@@ -155,12 +192,26 @@ jobs:
           done
           ls -lh dist/
 
-      - name: Publish OTA binaries and manifests to GitHub Release (ota)
-        if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'test')
+      - name: Publish OTA binaries and manifests to rolling GitHub Release (ota pre-release)
+        if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'test' || github.ref_type == 'tag')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if ! gh release view ota >/dev/null 2>&1; then
-            gh release create ota --title "HehkuBus OTA Rolling Channel (main & test)" --notes "Automated OTA firmware binaries and SHA-256 manifests for main and test channels."
+            gh release create ota --prerelease --title "HehkuBus OTA Rolling Channel (main & test)" --notes "Automated OTA firmware binaries and SHA-256 manifests for main and test channels. Marked as pre-release so HACS tracks SemVer vX.Y.Z releases."
+          else
+            gh release edit ota --prerelease
           fi
           gh release upload ota dist/* --clobber
+
+      - name: Publish SemVer GitHub Release (HACS + Firmware)
+        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" dist/* --title "HehkuBus ${TAG}" --generate-notes
+          else
+            gh release upload "${TAG}" dist/* --clobber
+          fi
