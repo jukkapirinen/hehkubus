@@ -36,6 +36,7 @@ public:
     bool sendKeepAlive(wbus::Frame& outReply, bool* outEchoSeen = nullptr);
     bool stopHeater(wbus::Frame& outReply, bool* outEchoSeen = nullptr);
     bool readSensor(uint8_t sensorIndex, wbus::Frame& outReply, bool* outEchoSeen = nullptr);
+    bool readErrors(wbus::Frame& outReply, bool* outEchoSeen = nullptr);
 
 private:
     void flushRx();
@@ -47,5 +48,6 @@ private:
     int _slpPin;
     bool _active = false;
     bool _simEnabled = false;
+    bool _activeTelestart = false;
     wbus::MockHeater _mockHeater;
 };

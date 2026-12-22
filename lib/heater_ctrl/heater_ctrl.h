@@ -26,6 +26,11 @@ public:
     virtual bool sendKeepAlive() = 0;
     virtual bool readBasicSensors(int16_t* outCoolantC, uint16_t* outBattMv, bool* outFlame) = 0;
     virtual bool readOpState(uint8_t* outOpState) = 0;
+    virtual bool readErrors(uint8_t* outCount, uint8_t* outLatestCode) {
+        (void)outCount;
+        (void)outLatestCode;
+        return false;
+    }
 };
 
 class IHaClient {

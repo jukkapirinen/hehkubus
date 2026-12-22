@@ -495,3 +495,26 @@ def test_webhook_rejects_bad_content_type_and_non_dict(
     assert r1.status == 400
     r2 = asyncio.run(coord.async_handle_webhook(hass, coord.webhook_id, NonDictRequest()))
     assert r2.status == 400
+
+
+def test_operating_state_and_fault_code_labels() -> None:
+    assert core.operating_state_name(None) is None
+    assert core.operating_state_name(0x04) == "Off"
+    assert core.operating_state_name(0x10) == "Full load"
+    assert core.operating_state_name(0x2E) == "Unknown (0x2E)"
+
+    assert core.fault_code_name(None, None) is None
+    assert core.fault_code_name(0, 0) == "OK"
+    assert core.fault_code_name(0x02, 1) == "No start"
+    assert core.fault_code_name(0x0C, 2) == "Heater lockout"
+    assert core.fault_code_name(0x55, 1) == "Fault 0x55"
+
+    state = core.DeviceState()
+    state.apply_telemetry(
+        {"heating": False, "op_state": 4, "err_code": 0, "err_count": 0},
+        "2026-12-22T18:30:00+02:00",
+    )
+    attrs = state.get_webasto_attrs()
+    assert attrs["op_state_name"] == "Off"
+    assert attrs["err_name"] == "OK"
+    assert attrs["err_count"] == 0

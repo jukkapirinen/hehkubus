@@ -52,8 +52,9 @@ public:
         Serial.printf("\n[CTRL] >>> STARTING PARKING HEAT (%u min) <<<\n", static_cast<unsigned>(minutes));
         wbus::Frame reply;
         const bool ok = wbusBus.startParkingHeat(minutes, reply);
-        if (ok && reply.command == (wbus::CMD_PARKING_HEAT | 0x80)) {
-            Serial.println("[CTRL] Heater ACKed Parking Heat (0xA1)!");
+        if (ok && (reply.command == (wbus::CMD_PARKING_HEAT | 0x80) ||
+                   reply.command == (wbus::CMD_TELESTART_ON | 0x80))) {
+            Serial.printf("[CTRL] Heater ACKed Start (0x%02X)!\n", reply.command);
         } else {
             Serial.println("[CTRL] No 0xA1 ACK yet (will continue sending 0x44 keep-alive every 10s)");
         }
@@ -106,6 +107,20 @@ public:
             return true;
         }
         return false;
+    }
+
+    bool readErrors(uint8_t* outCount, uint8_t* outLatestCode) override {
+        wbus::Frame reply;
+        if (!wbusBus.readErrors(reply)) {
+            return false;
+        }
+        const wbus::ErrorSummary e = wbus::decodeErrorSummary(reply);
+        if (!e.valid) {
+            return false;
+        }
+        if (outCount) *outCount = e.count;
+        if (outLatestCode) *outLatestCode = e.latestCode;
+        return true;
     }
 };
 
