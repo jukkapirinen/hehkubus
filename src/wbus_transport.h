@@ -48,5 +48,7 @@ private:
     int _slpPin;
     bool _active = false;
     bool _simEnabled = false;
+    uint8_t _activeAddr = wbus::ADDR_TO_HEATER;
+    uint8_t _activeCmd = wbus::CMD_PARKING_HEAT;
     wbus::MockHeater _mockHeater;
 };
