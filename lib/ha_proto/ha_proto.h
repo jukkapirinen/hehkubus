@@ -9,6 +9,7 @@ enum class Command : uint8_t {
     None = 0,
     Start,
     Stop,
+    Ota,
 };
 
 struct Telemetry {
@@ -21,6 +22,7 @@ struct Telemetry {
     int8_t rssi = 0;
     const char* netType = "none";      // "wifi" | "gprs" | "none"
     const char* wakeReason = "boot";   // "boot" | "timer" | "call" | "sms" | "manual"
+    const char* fwVersion = "";        // e.g. "main-a1b2c3d" or "test-986f733"
 };
 
 struct Reply {
@@ -28,6 +30,7 @@ struct Reply {
     Command cmd = Command::None;
     uint8_t durationMin = 30;
     uint32_t sleepSec = 3600;
+    char otaChannel[16] = {0};
 };
 
 // Serialize telemetry to compact JSON into outBuf. Returns bytes written (excluding NUL).

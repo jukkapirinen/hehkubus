@@ -65,3 +65,23 @@ See [PLAN.md](PLAN.md) for the full hardware architecture, power budget, and ins
 - **W-Bus:** `ping` | `start [min]` | `stop` | `status` | `sim on|off`
 - **SIM808:** `gsm` | `gsm init` | `gsm net` | `gsm sms [msg]` | `gsm sleep` | `gsm wake` | `gsm at <cmd>`
 - **Hybrid / Power:** `wifi` | `wifi on|off` | `ha` | `sleep [sec]` | `help`
+- **Persistent Config & OTA:** `cfg` | `set <key> <val>` | `cfg reset` | `portal` | `ota [main|test|force]`
+
+---
+
+## Persistent NVS Config, Setup Web Portal & Multi-Device Support
+
+- All settings (`device_id`, Wi-Fi, Home Assistant URL/token/webhook, allowed phone, APN, default duration, `ota_channel`, `ota_url`) are stored in ESP32 **NVS (`Preferences`)** and **survive both USB reflashes and OTA updates**.
+- **Multiple cars / Webastos:** Set a unique `device_id` per unit (default `hehkubus` → `sensor.hehkubus_command`) and a unique `webhook_id` per car in Home Assistant.
+- **Setup AP Web Portal (`HehkuBus-Setup` @ `http://192.168.4.1`):**
+  - Off by default during normal car operation — never starts accidentally.
+  - **How to open:** Hold the setup button for **3 seconds at power-on/reset** (`GPIO 4` → `GND` on ESP32-C3; onboard **`0` / `BOOT`** button on ESP32-S2 Mini & LILYGO T-A7670E), or type `portal` over USB serial.
+  - Includes **`Export hehkubus-config.json`** and **`Import JSON & Reboot`** for 5-second backup/cloning across devices, and auto-closes after **5 minutes** if unused.
+
+---
+
+## Wireless OTA Updates (GitLab Releases `main` / `test`)
+
+- Uses a **4 MB dual-OTA partition table** (`partitions_ota.csv`: two `1.92 MB` app slots + `nvs` + `otadata`) with **automatic boot rollback** if a `test` build ever fails to boot.
+- [`.gitlab-ci.yml`](.gitlab-ci.yml) runs Gitleaks secret checks, all native unit & simulated controller tests (`pio test -e native`), and publishes signed SHA-256 manifests (`manifest-<channel>-<board>.json`) + binaries to GitLab Generic Package Registry on `main` and `test`.
+- **Wi-Fi only** (never downloads firmware over 2G). Trigger from Home Assistant (`input_select.hehkubus_ota_channel` + `input_boolean.hehkubus_ota_update`) or via serial `ota [main|test]`.

@@ -24,6 +24,7 @@ ha::Telemetry HeaterController::collectTelemetry(const char* wakeReason) {
     ha::Telemetry t;
     t.heatingActive = _heatingActive;
     t.wakeReason = wakeReason;
+    t.fwVersion = (_cfg.fwVersion != nullptr) ? _cfg.fwVersion : "";
 
     int16_t coolant = 0;
     uint16_t battMv = 0;
@@ -83,6 +84,8 @@ void HeaterController::pollHaAndAct(const char* wakeReason, uint32_t nowMs) {
     } else if (reply.cmd == ha::Command::Stop && _heatingActive) {
         endHeating(true);
         _ha.pushTelemetry(collectTelemetry("state_change"));
+    } else if (reply.cmd == ha::Command::Ota && !_heatingActive) {
+        _ha.onOtaRequested(reply.otaChannel[0] != '\0' ? reply.otaChannel : nullptr);
     }
 }
 
@@ -113,18 +116,21 @@ void HeaterController::onWhitelistedSms(const char* sender,
 
         case modem::SmsAction::Status: {
             const ha::Telemetry t = collectTelemetry("sms");
+            const char* fw = (_cfg.fwVersion != nullptr) ? _cfg.fwVersion : "";
             if (t.hasCoolant) {
                 snprintf(reply, sizeof(reply),
-                         "HehkuBus: HEAT=%s Coolant=%dC Batt=%.1fV State=%s",
+                         "HehkuBus %s: HEAT=%s Coolant=%dC Batt=%.1fV State=%s",
+                         fw,
                          _heatingActive ? "ON" : "OFF",
                          static_cast<int>(t.coolantTempC),
                          t.batteryMv / 1000.0,
                          wbus::operatingStateName(t.opState));
             } else {
-                char health[80] = {0};
+                char health[72] = {0};
                 _sms.queryQuickHealth(health, sizeof(health));
                 snprintf(reply, sizeof(reply),
-                         "HehkuBus: HEAT=%s WBus=offline | %s",
+                         "HehkuBus %s: HEAT=%s WBus=offline | %s",
+                         fw,
                          _heatingActive ? "ON" : "OFF",
                          health);
             }
@@ -132,9 +138,11 @@ void HeaterController::onWhitelistedSms(const char* sender,
         }
 
         case modem::SmsAction::Ping: {
-            char health[96] = {0};
+            char health[80] = {0};
             _sms.queryQuickHealth(health, sizeof(health));
-            snprintf(reply, sizeof(reply), "HehkuBus OK! %s", health);
+            snprintf(reply, sizeof(reply), "HehkuBus %s OK! %s",
+                     (_cfg.fwVersion != nullptr) ? _cfg.fwVersion : "",
+                     health);
             break;
         }
 
