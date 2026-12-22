@@ -162,27 +162,45 @@ ErrorSummary decodeErrorSummary(const Frame& frame) {
 
 const char* operatingStateName(uint8_t state) {
     switch (state) {
-        case 0x00: return "Burn out / Off";
+        case 0x00: return "Burn out";
         case 0x01: return "Deactivation";
         case 0x02: return "Burn out ADR";
         case 0x03: return "Burn out ramp";
         case 0x04: return "Off";
-        case 0x05: return "Combustion process part load";
-        case 0x06: return "Combustion process full load";
+        case 0x05: return "Combustion (part load)";
+        case 0x06: return "Combustion (full load)";
         case 0x07: return "Fuel supply";
         case 0x08: return "Combustion air fan start";
-        case 0x09: return "Fuel supply (ramp)";
-        case 0x0A: return "Glow plug start";
-        case 0x0B: return "Flame stabilization";
-        case 0x0C: return "Start ramp";
-        case 0x0D: return "Pre-glow";
-        case 0x0E: return "Ignition";
-        case 0x0F: return "Flame detected";
-        case 0x10: return "Full load";
-        case 0x11: return "Part load";
-        case 0x12: return "Control pause";
-        case 0x13: return "Cool down";
-        case 0x14: return "Lockout / Fault";
+        case 0x09: return "Fuel supply interruption";
+        case 0x0A: return "Diagnostic state";
+        case 0x0B: return "Fuel pump interruption";
+        case 0x0C: return "EMF measurement";
+        case 0x0D: return "Debounce";
+        case 0x0E: return "Deactivation";
+        case 0x0F: return "Flame detector interrogation";
+        case 0x10: return "Flame detector cooling";
+        case 0x11: return "Flame detector measuring";
+        case 0x12: return "Flame detector measuring (ZUE)";
+        case 0x13: return "Fan start-up";
+        case 0x14: return "Glow plug ramp";
+        case 0x15: return "Heater interlock";
+        case 0x1A: return "Cooling";
+        case 0x1C: return "Ventilation";
+        case 0x1F: return "Controlled operation";
+        case 0x20: return "Control idle period";
+        case 0x21: return "Soft start";
+        case 0x22: return "Safety time";
+        case 0x23: return "Purge";
+        case 0x24: return "Start";
+        case 0x25: return "Stabilization";
+        case 0x26: return "Start ramp";
+        case 0x28: return "Interlock";
+        case 0x2E: return "Glowing";
+        case 0x34: return "Ignition";
+        case 0x45: return "Heater off after-run";
+        case 0x47: return "After-run due to failure";
+        case 0x54: return "Heater interlock permanent";
+        case 0x5F: return "Combustion process";
         default:   return "Unknown";
     }
 }

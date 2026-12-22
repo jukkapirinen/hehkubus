@@ -500,8 +500,13 @@ def test_webhook_rejects_bad_content_type_and_non_dict(
 def test_operating_state_and_fault_code_labels() -> None:
     assert core.operating_state_name(None) is None
     assert core.operating_state_name(0x04) == "Off"
-    assert core.operating_state_name(0x10) == "Full load"
-    assert core.operating_state_name(0x2E) == "Unknown (0x2E)"
+    assert core.operating_state_name(0x06) == "Combustion (full load)"
+    assert core.operating_state_name(0x11) == "Flame detector measuring"
+    assert core.operating_state_name(0x1A) == "Cooling"
+    assert core.operating_state_name(0x20) == "Control idle period"
+    assert core.operating_state_name(0x21) == "Soft start"
+    assert core.operating_state_name(0x2E) == "Glowing"
+    assert core.operating_state_name(0xFE) == "Unknown (0xFE)"
 
     assert core.fault_code_name(None, None) is None
     assert core.fault_code_name(0, 0) == "OK"
