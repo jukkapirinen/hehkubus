@@ -19,6 +19,7 @@ from homeassistant.helpers import config_validation as cv
 from .const import (
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
+    CONF_IGNORE_RF_REMOTE_FAULT,
     CONF_WEBHOOK_ID,
     DEFAULT_DEVICE_ID,
     DEFAULT_DEVICE_NAME,
@@ -145,15 +146,29 @@ class HehkuBusOptionsFlowHandler(OptionsFlow):
     ) -> FlowResult:
         """Manage the options."""
         if user_input is not None:
-            return self.async_create_entry(title="", data={})
+            return self.async_create_entry(
+                title="",
+                data={
+                    CONF_IGNORE_RF_REMOTE_FAULT: bool(
+                        user_input.get(CONF_IGNORE_RF_REMOTE_FAULT, False)
+                    ),
+                },
+            )
 
         data = {**self.config_entry.data, **self.config_entry.options}
         device_id = str(data.get(CONF_DEVICE_ID) or "")
         webhook_id = str(data.get(CONF_WEBHOOK_ID) or "")
+        ignore_rf = bool(data.get(CONF_IGNORE_RF_REMOTE_FAULT, False))
 
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({}),
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_IGNORE_RF_REMOTE_FAULT, default=ignore_rf
+                    ): cv.boolean,
+                }
+            ),
             description_placeholders={
                 "device_id": device_id,
                 "webhook_id": webhook_id,

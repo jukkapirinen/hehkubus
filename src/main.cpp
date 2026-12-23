@@ -109,7 +109,11 @@ public:
         return false;
     }
 
-    bool readErrors(uint8_t* outCount, uint8_t* outLatestCode) override {
+    bool readErrors(uint8_t* outCount,
+                    uint8_t* outLatestCode,
+                    uint8_t* outCodes = nullptr,
+                    uint8_t maxCodes = 0,
+                    uint8_t* outCodesLen = nullptr) override {
         wbus::Frame reply;
         if (!wbusBus.readErrors(reply)) {
             return false;
@@ -120,6 +124,15 @@ public:
         }
         if (outCount) *outCount = e.count;
         if (outLatestCode) *outLatestCode = e.latestCode;
+        if (outCodes && maxCodes > 0) {
+            const uint8_t n = (e.codesLen <= maxCodes) ? e.codesLen : maxCodes;
+            for (uint8_t i = 0; i < n; ++i) {
+                outCodes[i] = e.codes[i];
+            }
+            if (outCodesLen) *outCodesLen = n;
+        } else if (outCodesLen) {
+            *outCodesLen = 0;
+        }
         return true;
     }
 };

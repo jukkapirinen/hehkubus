@@ -155,7 +155,21 @@ ErrorSummary decodeErrorSummary(const Frame& frame) {
         return e;
     }
     e.count = frame.payload[1];
-    e.latestCode = (e.count > 0 && frame.payloadLen >= 3) ? frame.payload[2] : 0;
+    const uint8_t pairsAvail = (frame.payloadLen > 2)
+                                   ? static_cast<uint8_t>((frame.payloadLen - 2) / 2)
+                                   : 0;
+    // Also handle single trailing code byte if the frame omitted the last flags byte.
+    uint8_t parsed = 0;
+    for (uint8_t i = 0; i < e.count && parsed < ErrorSummary::MAX_ERRORS; ++i) {
+        const size_t idx = 2 + static_cast<size_t>(i) * 2;
+        if (idx >= frame.payloadLen) {
+            break;
+        }
+        e.codes[parsed++] = frame.payload[idx];
+    }
+    (void)pairsAvail;
+    e.codesLen = parsed;
+    e.latestCode = (e.codesLen > 0) ? e.codes[0] : 0;
     e.valid = true;
     return e;
 }

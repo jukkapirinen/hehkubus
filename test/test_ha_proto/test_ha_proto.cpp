@@ -92,10 +92,29 @@ void test_build_ha_state_json() {
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"battery_v\":12.60"));
 }
 
+void test_build_telemetry_json_with_multiple_errors() {
+    ha::Telemetry t;
+    t.batteryMv = 12400;
+    t.hasErrors = true;
+    t.errCount = 2;
+    t.errCode = 0x12;
+    t.errCodes[0] = 0x12;
+    t.errCodes[1] = 0x84;
+    t.errCodesLen = 2;
+    t.netType = "wifi";
+
+    char buf[320];
+    ha::buildTelemetryJson(t, buf, sizeof(buf));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"err_code\":18"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"err_count\":2"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"err_codes\":[18,132]"));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_build_telemetry_json_with_coolant);
     RUN_TEST(test_build_telemetry_json_null_coolant);
+    RUN_TEST(test_build_telemetry_json_with_multiple_errors);
     RUN_TEST(test_parse_reply_start_and_clamp);
     RUN_TEST(test_parse_reply_none_short_sleep);
     RUN_TEST(test_parse_reply_invalid);

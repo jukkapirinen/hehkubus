@@ -23,11 +23,24 @@ size_t buildTelemetryJson(const Telemetry& t, char* outBuf, size_t outBufCap) {
         snprintf(coolantBuf, sizeof(coolantBuf), "null");
     }
 
-    char errBuf[40];
+    char errBuf[96];
     if (t.hasErrors) {
-        snprintf(errBuf, sizeof(errBuf), ",\"err_code\":%u,\"err_count\":%u",
-                 static_cast<unsigned>(t.errCode),
-                 static_cast<unsigned>(t.errCount));
+        int pos = snprintf(errBuf, sizeof(errBuf), ",\"err_code\":%u,\"err_count\":%u",
+                           static_cast<unsigned>(t.errCode),
+                           static_cast<unsigned>(t.errCount));
+        if (pos > 0 && static_cast<size_t>(pos) < sizeof(errBuf) && t.errCodesLen > 0) {
+            const uint8_t count = (t.errCodesLen <= Telemetry::MAX_ERR_CODES)
+                                      ? t.errCodesLen
+                                      : Telemetry::MAX_ERR_CODES;
+            pos += snprintf(errBuf + pos, sizeof(errBuf) - static_cast<size_t>(pos), ",\"err_codes\":[");
+            for (uint8_t i = 0; i < count && static_cast<size_t>(pos) < sizeof(errBuf); ++i) {
+                pos += snprintf(errBuf + pos, sizeof(errBuf) - static_cast<size_t>(pos),
+                                "%s%u", (i > 0) ? "," : "", static_cast<unsigned>(t.errCodes[i]));
+            }
+            if (static_cast<size_t>(pos) < sizeof(errBuf)) {
+                snprintf(errBuf + pos, sizeof(errBuf) - static_cast<size_t>(pos), "]");
+            }
+        }
     } else {
         errBuf[0] = '\0';
     }
@@ -63,7 +76,7 @@ size_t buildHaStateJson(const Telemetry& t, char* outBuf, size_t outBufCap) {
         return 0;
     }
 
-    char attrs[256];
+    char attrs[320];
     buildTelemetryJson(t, attrs, sizeof(attrs));
     const char* stateStr = t.heatingActive ? "heating" : "idle";
 

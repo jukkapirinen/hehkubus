@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .const import (
     CMD_NONE,
@@ -31,6 +31,7 @@ from .const import (
     PRE_START_WAKE_LEAD_SEC,
     STATE_HEATING,
     STATE_IDLE,
+    WBUS_FAULT_RF_REMOTE_COMM,
 )
 
 _DEVICE_ID_RE = re.compile(DEVICE_ID_REGEX)
@@ -137,27 +138,46 @@ WBUS_OP_STATE_NAMES: Dict[int, str] = {
     0x62: "Ramp full load",
 }
 
+# Official Webasto W-Bus / Webasto Thermo Test fault code table (command 0x56 0x01).
 WBUS_FAULT_CODE_NAMES: Dict[int, str] = {
     0x00: "OK",
-    0x01: "ECU failure",
+    0x01: "Defective control unit",
     0x02: "No start",
     0x03: "Flame failure",
     0x04: "Supply voltage too high",
-    0x05: "Flame detector fault",
-    0x06: "Temperature sensor fault",
-    0x07: "Metering pump fault",
-    0x08: "Combustion air fan fault",
-    0x09: "Glow plug fault",
-    0x0A: "Overheating",
-    0x0B: "Circulation pump fault",
-    0x0C: "Heater lockout",
-    0x0E: "Overheat sensor fault",
-    0x11: "Undervoltage",
-    0x12: "No flame during start",
-    0x16: "ECU internal fault",
-    0x81: "No start (EOL)",
-    0x82: "Flame failure (EOL)",
-    0x87: "Heater lockout (permanent)",
+    0x05: "Flame detected prior to combustion",
+    0x06: "Heating unit overheated",
+    0x07: "Heating unit interlocked",
+    0x08: "Metering pump short circuit",
+    0x09: "Combustion air fan short circuit",
+    0x0A: "Glow plug / flame monitor short circuit",
+    0x0B: "Circulation pump short circuit",
+    0x0C: "No communication to air condition",
+    0x0D: "Green LED short circuit",
+    0x0E: "Yellow LED short circuit",
+    0x0F: "No configuration signal",
+    0x10: "Solenoid valve short circuit",
+    0x11: "ECU wrong coded",
+    0x12: "W-Bus communication failure",
+    0x13: "Vehicle fan relay short circuit",
+    0x14: "Temperature sensor short circuit",
+    0x15: "Combustion air fan blocked",
+    0x16: "Battery main switch short circuit",
+    0x17: "Invalid air flow reduction",
+    0x18: "Customer-specific bus comm failure",
+    0x81: "EOL checksum error",
+    0x82: "No start during test-run",
+    0x83: "Flame failure",
+    0x84: "Operating voltage too low",
+    0x85: "Flame detected after combustion",
+    0x87: "Heater lock-out permanent",
+    0x88: "Metering pump interruption",
+    0x89: "Combustion air fan interruption",
+    0x8A: "Glow plug / flame monitor interruption",
+    0x8B: "Circulation pump interruption",
+    0x8C: "Electronic fuel pump fault",
+    0x91: "Control unit locked / neutral coded",
+    0x92: "Command refresh failure",
 }
 
 
@@ -183,6 +203,36 @@ def fault_code_name(
         return f"Fault ({int(err_count)} stored)"
     code = int(err_code)
     return WBUS_FAULT_CODE_NAMES.get(code, f"Fault 0x{code:02X}")
+
+
+def fault_codes_summary(
+    err_codes: Optional[List[int]],
+    err_code: Optional[int] = None,
+    err_count: Optional[int] = None,
+    ignored_codes: Optional[Iterable[int]] = None,
+) -> Optional[str]:
+    """Return a human-readable summary for one or more stored W-Bus faults."""
+    ignored = {int(c) for c in ignored_codes} if ignored_codes else set()
+    codes: List[int] = []
+    if err_codes:
+        for c in err_codes:
+            ci = _as_int(c)
+            if ci is not None and ci > 0 and ci not in codes:
+                codes.append(ci)
+    elif err_code is not None and int(err_code) > 0:
+        codes.append(int(err_code))
+
+    if codes:
+        visible = [c for c in codes if c not in ignored]
+        if not visible:
+            return "OK"
+        labels = [WBUS_FAULT_CODE_NAMES.get(c, f"Fault 0x{c:02X}") for c in visible]
+        text = "; ".join(labels)
+        if len(text) > 255:
+            text = text[:252] + "..."
+        return text
+
+    return fault_code_name(err_code, err_count)
 
 
 def validate_device_id(value: str) -> str:
@@ -320,18 +370,38 @@ def _as_str(value: Any) -> Optional[str]:
     return text or None
 
 
+def _as_int_list(value: Any) -> Optional[List[int]]:
+    if not isinstance(value, list):
+        return None
+    out: List[int] = []
+    for item in value:
+        iv = _as_int(item)
+        if iv is not None:
+            out.append(iv)
+    return out
+
+
 def parse_telemetry_payload(payload: dict, now_iso: str) -> dict:
     """Normalize an incoming telemetry payload."""
     if not isinstance(payload, dict):
         raise ValueError("telemetry payload must be a dict")
+    err_code = _as_int(payload.get("err_code"))
+    err_count = _as_int(payload.get("err_count"))
+    err_codes = _as_int_list(payload.get("err_codes"))
+    if err_codes is None:
+        if err_code is not None and err_code > 0:
+            err_codes = [err_code]
+        elif err_count is not None or err_code is not None:
+            err_codes = []
     return {
         "battery_v": _as_float(payload.get("battery_v")),
         "coolant_c": _as_float(payload.get("coolant_c")),
         "flame": _as_bool(payload.get("flame", False)),
         "heating": _as_bool(payload.get("heating", False)),
         "op_state": _as_int(payload.get("op_state")),
-        "err_code": _as_int(payload.get("err_code")),
-        "err_count": _as_int(payload.get("err_count")),
+        "err_code": err_code,
+        "err_count": err_count,
+        "err_codes": err_codes,
         "rssi": _as_int(payload.get("rssi")),
         "net": _as_str(payload.get("net")),
         "wake": _as_str(payload.get("wake")),
@@ -361,6 +431,7 @@ class DeviceState:
     op_state: Optional[int] = None
     err_code: Optional[int] = None
     err_count: Optional[int] = None
+    err_codes: Optional[List[int]] = None
     rssi: Optional[int] = None
     net: Optional[str] = None
     wake: Optional[str] = None
@@ -377,6 +448,7 @@ class DeviceState:
     )
     ota_channel: str = DEFAULT_OTA_CHANNEL
     ota_update: bool = False
+    ignore_rf_remote_fault: bool = False
 
     def apply_telemetry(self, payload: dict, now_iso: str) -> dict:
         """Apply a telemetry payload and report state transitions."""
@@ -390,6 +462,7 @@ class DeviceState:
         self.op_state = data["op_state"]
         self.err_code = data["err_code"]
         self.err_count = data["err_count"]
+        self.err_codes = data["err_codes"]
         self.rssi = data["rssi"]
         self.net = data["net"]
         self.wake = data["wake"]
@@ -462,7 +535,17 @@ class DeviceState:
             "op_state_name": operating_state_name(self.op_state),
             "err_code": self.err_code,
             "err_count": self.err_count,
-            "err_name": fault_code_name(self.err_code, self.err_count),
+            "err_codes": self.err_codes,
+            "err_name": fault_codes_summary(
+                self.err_codes,
+                self.err_code,
+                self.err_count,
+                ignored_codes=(
+                    {WBUS_FAULT_RF_REMOTE_COMM}
+                    if self.ignore_rf_remote_fault
+                    else None
+                ),
+            ),
             "rssi": self.rssi,
             "net": self.net,
             "wake": self.wake,

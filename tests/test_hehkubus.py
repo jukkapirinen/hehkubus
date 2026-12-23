@@ -511,8 +511,17 @@ def test_operating_state_and_fault_code_labels() -> None:
     assert core.fault_code_name(None, None) is None
     assert core.fault_code_name(0, 0) == "OK"
     assert core.fault_code_name(0x02, 1) == "No start"
-    assert core.fault_code_name(0x0C, 2) == "Heater lockout"
+    assert core.fault_code_name(0x07, 1) == "Heating unit interlocked"
+    assert core.fault_code_name(0x12, 1) == "W-Bus communication failure"
+    assert core.fault_code_name(0x84, 1) == "Operating voltage too low"
     assert core.fault_code_name(0x55, 1) == "Fault 0x55"
+
+    # Multi-error summary formatting & deduplication
+    assert core.fault_codes_summary([], 0, 0) == "OK"
+    assert (
+        core.fault_codes_summary([0x12, 0x84, 0x12], 0x12, 3)
+        == "W-Bus communication failure; Operating voltage too low"
+    )
 
     state = core.DeviceState()
     state.apply_telemetry(
@@ -522,4 +531,55 @@ def test_operating_state_and_fault_code_labels() -> None:
     attrs = state.get_webasto_attrs()
     assert attrs["op_state_name"] == "Off"
     assert attrs["err_name"] == "OK"
-    assert attrs["err_count"] == 0
+    assert attrs["err_codes"] == []
+
+    # Multiple errors from new firmware
+    state.apply_telemetry(
+        {
+            "heating": False,
+            "op_state": 4,
+            "err_code": 0x12,
+            "err_count": 2,
+            "err_codes": [0x12, 0x84],
+        },
+        "2026-12-23T13:30:00+02:00",
+    )
+    attrs = state.get_webasto_attrs()
+    assert attrs["err_codes"] == [0x12, 0x84]
+    assert (
+        attrs["err_name"]
+        == "W-Bus communication failure; Operating voltage too low"
+    )
+
+    # Backward compatibility with older firmware (only err_code + err_count)
+    state.apply_telemetry(
+        {"heating": False, "op_state": 4, "err_code": 0x12, "err_count": 1},
+        "2026-12-23T13:31:00+02:00",
+    )
+    attrs = state.get_webasto_attrs()
+    assert attrs["err_codes"] == [0x12]
+    assert attrs["err_name"] == "W-Bus communication failure"
+    assert attrs["err_count"] == 1
+
+    # Ignore RF remote fault (0x12 / VCDS 02245) option: shows OK alone, surfaces other faults
+    ignored_state = core.DeviceState(ignore_rf_remote_fault=True)
+    ignored_state.apply_telemetry(
+        {"heating": False, "op_state": 4, "err_code": 0x12, "err_count": 1},
+        "2026-12-23T14:40:00+02:00",
+    )
+    assert ignored_state.get_webasto_attrs()["err_name"] == "OK"
+
+    ignored_state.apply_telemetry(
+        {
+            "heating": False,
+            "op_state": 4,
+            "err_code": 0x12,
+            "err_count": 2,
+            "err_codes": [0x12, 0x84],
+        },
+        "2026-12-23T14:41:00+02:00",
+    )
+    assert (
+        ignored_state.get_webasto_attrs()["err_name"]
+        == "Operating voltage too low"
+    )

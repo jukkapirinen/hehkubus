@@ -113,6 +113,23 @@ void test_mock_heater_lifecycle() {
     TEST_ASSERT_EQUAL_HEX8(0x90, f.command);
 }
 
+void test_decode_error_summary_multiple() {
+    // ACK 0xD6, subcmd 0x01, count=2, pairs: (0x12, 0x01), (0x84, 0x03)
+    const uint8_t payload[] = {0x01, 0x02, 0x12, 0x01, 0x84, 0x03};
+    uint8_t raw[wbus::MAX_FRAME_LEN] = {0};
+    const size_t n = wbus::buildFrame(wbus::ADDR_FROM_HEATER, 0xD6, payload, sizeof(payload), raw, sizeof(raw));
+    const wbus::Frame f = wbus::parseFrame(raw, n);
+    TEST_ASSERT_TRUE(f.valid);
+
+    const wbus::ErrorSummary e = wbus::decodeErrorSummary(f);
+    TEST_ASSERT_TRUE(e.valid);
+    TEST_ASSERT_EQUAL_UINT8(2, e.count);
+    TEST_ASSERT_EQUAL_HEX8(0x12, e.latestCode);
+    TEST_ASSERT_EQUAL_UINT8(2, e.codesLen);
+    TEST_ASSERT_EQUAL_HEX8(0x12, e.codes[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x84, e.codes[1]);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_start_parking_heat_frame);
@@ -122,5 +139,6 @@ int main(int, char**) {
     RUN_TEST(test_decode_basic_sensors);
     RUN_TEST(test_parse_rejects_bad_checksum);
     RUN_TEST(test_mock_heater_lifecycle);
+    RUN_TEST(test_decode_error_summary_multiple);
     return UNITY_END();
 }

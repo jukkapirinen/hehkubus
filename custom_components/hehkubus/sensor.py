@@ -16,8 +16,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, STATE_IDLE
-from .core import fault_code_name, operating_state_name
+from .const import DOMAIN, WBUS_FAULT_RF_REMOTE_COMM, STATE_IDLE
+from .core import fault_code_name, fault_codes_summary, operating_state_name
 from .entity import HehkuBusEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -352,20 +352,30 @@ class HehkuBusFaultSensor(HehkuBusEntity, SensorEntity):
 
     @property
     def native_value(self) -> str | None:
-        """Return human-readable fault status."""
+        """Return human-readable fault status (supports multiple stored faults)."""
         state = self.coordinator.state
-        return fault_code_name(
+        ignore_rf = bool(getattr(state, "ignore_rf_remote_fault", False))
+        return fault_codes_summary(
+            getattr(state, "err_codes", None),
             getattr(state, "err_code", None),
             getattr(state, "err_count", None),
+            ignored_codes={WBUS_FAULT_RF_REMOTE_COMM} if ignore_rf else None,
         )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return raw fault code and stored fault count."""
+        """Return raw fault code(s), hex codes, decoded list, and stored fault count."""
         state = self.coordinator.state
         raw_code = getattr(state, "err_code", None)
+        raw_codes = getattr(state, "err_codes", None) or []
         return {
             "err_code": raw_code,
             "err_code_hex": f"0x{int(raw_code):02X}" if raw_code is not None else None,
             "err_count": getattr(state, "err_count", None),
+            "err_codes": list(raw_codes),
+            "err_codes_hex": [f"0x{int(c):02X}" for c in raw_codes],
+            "faults": [fault_code_name(int(c), 1) for c in raw_codes],
+            "ignore_rf_remote_fault": bool(
+                getattr(state, "ignore_rf_remote_fault", False)
+            ),
         }

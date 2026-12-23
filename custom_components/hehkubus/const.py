@@ -9,6 +9,9 @@ PLATFORMS = ["sensor", "switch", "number", "time", "select"]
 CONF_DEVICE_NAME = "device_name"
 CONF_DEVICE_ID = "device_id"
 CONF_WEBHOOK_ID = "webhook_id"
+CONF_IGNORE_RF_REMOTE_FAULT = "ignore_rf_remote_fault"
+
+WBUS_FAULT_RF_REMOTE_COMM = 0x12
 
 DEFAULT_DEVICE_NAME = "HehkuBus Webasto"
 DEFAULT_DEVICE_ID = "hehkubus"

@@ -48,9 +48,12 @@ struct BasicSensors {
 };
 
 struct ErrorSummary {
+    static constexpr uint8_t MAX_ERRORS = 8;
     bool valid = false;
     uint8_t count = 0;
     uint8_t latestCode = 0;      // 0 = no fault
+    uint8_t codes[MAX_ERRORS] = {0};
+    uint8_t codesLen = 0;
 };
 
 // Compute XOR checksum over data[0..len-1]

@@ -18,6 +18,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_IGNORE_RF_REMOTE_FAULT,
     DOMAIN,
     MAX_DURATION_MIN,
     MAX_POLL_INTERVAL_MIN,
@@ -51,8 +52,13 @@ class HehkuBusCoordinator:
             str(data.get("device_id") or "").strip()
         )
         self.webhook_id: str = str(data.get("webhook_id") or "").strip()
+        self.ignore_rf_remote_fault: bool = bool(
+            data.get(CONF_IGNORE_RF_REMOTE_FAULT, False)
+        )
 
-        self.state = DeviceState()
+        self.state = DeviceState(
+            ignore_rf_remote_fault=self.ignore_rf_remote_fault
+        )
 
         self.signal_update = f"{SIGNAL_UPDATE_PREFIX}{self.device_id}"
 

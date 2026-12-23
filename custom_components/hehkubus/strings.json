@@ -32,7 +32,13 @@
     "step": {
       "init": {
         "title": "HehkuBus options",
-        "description": "Device ID: `{device_id}`\nWebhook ID: `{webhook_id}`\n\n`hehkubus-config.json`:\n```json\n{config_json}\n```"
+        "description": "Device ID: `{device_id}`\nWebhook ID: `{webhook_id}`\n\n`hehkubus-config.json`:\n```json\n{config_json}\n```",
+        "data": {
+          "ignore_rf_remote_fault": "Ignore RF remote fault (0x12 / VCDS 02245)"
+        },
+        "data_description": {
+          "ignore_rf_remote_fault": "Hide the harmless W-Bus communication failure (0x12 / VCDS 02245) caused by VW coding 0031012 without a physical Telestart RF receiver, showing OK unless another fault is present."
+        }
       }
     },
     "abort": {

@@ -43,10 +43,12 @@ ha::Telemetry HeaterController::collectTelemetry(const char* wakeReason) {
 
     uint8_t errCount = 0;
     uint8_t errCode = 0;
-    if (_wbus.readErrors(&errCount, &errCode)) {
+    uint8_t errCodesLen = 0;
+    if (_wbus.readErrors(&errCount, &errCode, t.errCodes, ha::Telemetry::MAX_ERR_CODES, &errCodesLen)) {
         t.hasErrors = true;
         t.errCount = errCount;
         t.errCode = errCode;
+        t.errCodesLen = errCodesLen;
     }
 
     return t;

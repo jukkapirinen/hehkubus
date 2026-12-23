@@ -13,6 +13,7 @@ enum class Command : uint8_t {
 };
 
 struct Telemetry {
+    static constexpr uint8_t MAX_ERR_CODES = 8;
     uint16_t batteryMv = 0;
     int16_t coolantTempC = 0;
     bool hasCoolant = false;
@@ -22,6 +23,8 @@ struct Telemetry {
     bool hasErrors = false;
     uint8_t errCode = 0;
     uint8_t errCount = 0;
+    uint8_t errCodes[MAX_ERR_CODES] = {0};
+    uint8_t errCodesLen = 0;
     int8_t rssi = 0;
     const char* netType = "none";      // "wifi" | "gprs" | "none"
     const char* wakeReason = "boot";   // "boot" | "timer" | "call" | "sms" | "manual"

@@ -26,9 +26,16 @@ public:
     virtual bool sendKeepAlive() = 0;
     virtual bool readBasicSensors(int16_t* outCoolantC, uint16_t* outBattMv, bool* outFlame) = 0;
     virtual bool readOpState(uint8_t* outOpState) = 0;
-    virtual bool readErrors(uint8_t* outCount, uint8_t* outLatestCode) {
+    virtual bool readErrors(uint8_t* outCount,
+                            uint8_t* outLatestCode,
+                            uint8_t* outCodes = nullptr,
+                            uint8_t maxCodes = 0,
+                            uint8_t* outCodesLen = nullptr) {
         (void)outCount;
         (void)outLatestCode;
+        (void)outCodes;
+        (void)maxCodes;
+        (void)outCodesLen;
         return false;
     }
 };
