@@ -18,7 +18,7 @@ namespace {
 constexpr const char* NVS_NS = "hehkubus";
 
 bool isValidWbusMode(const String& m) {
-    return m == "telestart" || m == "diag";
+    return m == "telestart" || m == "diag" || m == "t91_analog_hold" || m == "t91_analog_pulse";
 }
 
 #ifndef HEHKUBUS_WBUS_MODE
@@ -200,7 +200,7 @@ bool ConfigStore::setKey(RuntimeConfig& cfg, const String& key, const String& va
         cfg.otaToken = value;
     } else if (key == "wbus_mode") {
         if (!isValidWbusMode(value)) {
-            Serial.println("[CFG] Invalid wbus_mode (must be 'telestart' or 'diag')");
+            Serial.println("[CFG] Invalid wbus_mode (must be 'diag', 'telestart', 't91_analog_hold', or 't91_analog_pulse')");
             return false;
         }
         cfg.wbusMode = value;
@@ -312,14 +312,18 @@ void ConfigStore::runSetupPortal(RuntimeConfig& cfg, uint32_t timeoutMs) {
         addField("GPRS APN", "apn", cfg.gprsApn);
         addField("Default Heat Duration (5-60 min)", "heat_min", String(cfg.defaultHeatMin), "number");
 
-        html += "<label title='diag (0xF4): works on stock coding 0030012. telestart (0x24): requires VCDS coding 0031012 for dash LED &amp; Stop button; harmless fault 02245 can be ignored.'>W-Bus Start Mode<select name='wbus_mode'>";
-        html += String("<option value='diag'") + (cfg.wbusMode == "diag" ? " selected" : "") + ">diag (0xF4) - Default, stock VW coding 0030012</option>";
-        html += String("<option value='telestart'") + (cfg.wbusMode == "telestart" ? " selected" : "") + ">telestart (0x24) - VW coding 0031012 (Dash LED + Stop)</option>";
+        html += "<label title='W-Bus modes: diag (0xF4, stock coding 0030012) or telestart (0x24, coding 0031012). Analog T91/T100HTM modes: t91_analog_hold (+12V continuous) or t91_analog_pulse (+12V 500ms toggle) via Pin 4 MOSFET.'>Heater Control Mode<select name='wbus_mode'>";
+        html += String("<option value='diag'") + (cfg.wbusMode == "diag" ? " selected" : "") + ">diag (0xF4) - W-Bus default, stock VW coding 0030012</option>";
+        html += String("<option value='telestart'") + (cfg.wbusMode == "telestart" ? " selected" : "") + ">telestart (0x24) - W-Bus VW coding 0031012 (Dash LED + Stop)</option>";
+        html += String("<option value='t91_analog_hold'") + (cfg.wbusMode == "t91_analog_hold" ? " selected" : "") + ">t91_analog_hold - Telestart T91/T100HTM (+12V hold on Pin 4)</option>";
+        html += String("<option value='t91_analog_pulse'") + (cfg.wbusMode == "t91_analog_pulse" ? " selected" : "") + ">t91_analog_pulse - Telestart T91/T100HTM (+12V 500ms pulse on Pin 4)</option>";
         html += "</select></label>";
         html += "<div style='font-size:12px;color:#888;margin-top:4px;line-height:1.4'>";
-        html += "<b>diag (0xF4):</b> Default; works with stock coding <code>0030012</code> (dash LED stays off).<br>";
-        html += "<b>telestart (0x24):</b> Enables dash LED &amp; Stop button. Requires VCDS Module 18 coding <code>0031012</code> ";
-        html += "(harmless Priority-6 fault <code>02245 - RF Remote Control No Signal</code> will be stored since no physical RF receiver is installed - safe to ignore).</div>";
+        html += "<b>diag (0xF4):</b> Default W-Bus mode; works with stock coding <code>0030012</code> (dash LED stays off).<br>";
+        html += "<b>telestart (0x24):</b> W-Bus with dash LED &amp; Stop button. Requires VCDS Module 18 coding <code>0031012</code> ";
+        html += "(harmless Priority-6 fault <code>02245 - RF Remote Control No Signal</code> will be stored - safe to ignore).<br>";
+        html += "<b>t91_analog_hold / t91_analog_pulse:</b> For LIN-bus heaters with factory Telestart T91/T100HTM receiver (e.g. MQB). ";
+        html += "Drives isolated +12V MOSFET to T91 Pin 4 and reads optional Pin 3 status optocoupler.</div>";
 
         html += "<label>OTA Channel<select name='ota_ch'>";
         html += String("<option value='main'") + (cfg.otaChannel == "main" ? " selected" : "") + ">main (stable)</option>";

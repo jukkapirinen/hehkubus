@@ -5,12 +5,12 @@
 
 #include "modem_proto.h"
 
-class Sim808Client {
+class ModemClient {
 public:
     using CallCallback = void (*)(const char* callerNumber);
     using SmsCallback = void (*)(const char* senderNumber, const modem::SmsCommand& cmd, const char* rawBody);
 
-    Sim808Client(HardwareSerial& serial,
+    ModemClient(HardwareSerial& serial,
                  int txPin,
                  int rxPin,
                  int sleepPin,

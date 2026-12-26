@@ -1,4 +1,4 @@
-#include "sim808_client.h"
+#include "modem_client.h"
 
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
@@ -7,7 +7,7 @@
 
 #include "config.h"
 
-Sim808Client::Sim808Client(HardwareSerial& serial,
+ModemClient::ModemClient(HardwareSerial& serial,
                            int txPin,
                            int rxPin,
                            int sleepPin,
@@ -20,22 +20,44 @@ Sim808Client::Sim808Client(HardwareSerial& serial,
       _allowedPhone(allowedPhone),
       _apn(apn) {}
 
-void Sim808Client::setSleep(bool sleep) {
+void ModemClient::setSleep(bool sleep) {
     if (_sleepPin < 0) {
         return;
     }
     const gpio_num_t gpio = static_cast<gpio_num_t>(_sleepPin);
     gpio_hold_dis(gpio);
     pinMode(_sleepPin, OUTPUT);
+#if defined(HEHKUBUS_BOARD_TCALL_A7670)
+    // T-Call-A7670 V1.0 has a dedicated RI pin (GPIO 13 -> EXT0 deep-sleep wake),
+    // so DTR HIGH + AT+CSCLK=1 safely puts A7670E into low-power sleep while keeping Call/SMS wake!
+    // Also hold MODEM_RESET_PIN (GPIO 27, active-LOW) HIGH across deep sleep per LilyGO WakeupByRingOrSMS.ino.
+    if (config::PIN_SIM_RESET >= 0) {
+        const gpio_num_t rstGpio = static_cast<gpio_num_t>(config::PIN_SIM_RESET);
+        gpio_hold_dis(rstGpio);
+        pinMode(config::PIN_SIM_RESET, OUTPUT);
+        digitalWrite(config::PIN_SIM_RESET, HIGH);
+        if (sleep) {
+            gpio_hold_en(rstGpio);
+        }
+    }
+    if (sleep) {
+        sendAtWait("AT+CSCLK=1", "OK", 600);
+        digitalWrite(_sleepPin, HIGH);
+    } else {
+        digitalWrite(_sleepPin, LOW);
+        delay(100);
+    }
+#else
     // Keep DTR LOW (AT+CSCLK=0, ~16 mA GSM idle paging on BK-808 v2):
     // Bench-verified that AT+CSCLK=1 only saves ~1 mA while muting UART TXD RING/+CMTI
     // (BK-808 v2 has no RI pin on CN1, so TXD on GPIO 5 must stay active to wake ESP32-C3).
     (void)sleep;
     digitalWrite(_sleepPin, LOW);
+#endif
     gpio_hold_en(gpio);
 }
 
-bool Sim808Client::begin() {
+bool ModemClient::begin() {
     setSleep(false);
     _serial.begin(config::SIM_BAUD, SERIAL_8N1, _rxPin, _txPin);
     delay(100);
@@ -53,6 +75,35 @@ bool Sim808Client::begin() {
         delay(200);
     }
 
+#if defined(HEHKUBUS_BOARD_TCALL_A7670)
+    bool coldBooted = false;
+    if (!ok && config::PIN_SIM_PWRKEY >= 0) {
+        // Power on A7670E via PWRKEY (GPIO 4) if it was powered down (cold boot)
+        Serial.println("[GSM] A7670E not responding -> pulsing PWRKEY...");
+        if (config::PIN_SIM_RESET >= 0) {
+            const gpio_num_t rstGpio = static_cast<gpio_num_t>(config::PIN_SIM_RESET);
+            gpio_hold_dis(rstGpio);
+            pinMode(config::PIN_SIM_RESET, OUTPUT);
+            digitalWrite(config::PIN_SIM_RESET, HIGH);  // inactive (reset is active-LOW)
+        }
+        pinMode(config::PIN_SIM_PWRKEY, OUTPUT);
+        digitalWrite(config::PIN_SIM_PWRKEY, LOW);
+        delay(100);
+        digitalWrite(config::PIN_SIM_PWRKEY, HIGH);
+        delay(1000);
+        digitalWrite(config::PIN_SIM_PWRKEY, LOW);
+        delay(3000);
+        for (int i = 0; i < 6; ++i) {
+            if (sendAtWait("AT", "OK", 800)) {
+                ok = true;
+                coldBooted = true;
+                break;
+            }
+            delay(500);
+        }
+    }
+#endif
+
     if (!ok) {
         // Modem may still be in PPP data mode; try standard +++ escape + ATH
         delay(1100);
@@ -63,20 +114,35 @@ bool Sim808Client::begin() {
     }
 
     if (!ok) {
-        Serial.println("[GSM] No response to AT on boot (connect BK-808 v2 & type 'gsm' to retry)");
+        Serial.println("[GSM] No response to AT on boot (check modem power & type 'gsm' to retry)");
         return false;
     }
 
     sendAtWait("ATE0", "OK", 600);               // Disable echo for clean parsing
     sendAtWait("AT+CLIP=1", "OK", 600);          // Enable Caller ID on incoming calls
+#if defined(HEHKUBUS_BOARD_TCALL_A7670)
+    // On A7670E cold boot, SIM SMS subsystem takes ~5-10s after AT is ready ("SMS DONE").
+    // Retry AT+CMGF=1 briefly on cold boot so +CNMI never fails with "+CMS ERROR: SIM busy".
+    if (coldBooted) {
+        const uint32_t smsWaitStart = millis();
+        while (!sendAtWait("AT+CMGF=1", "OK", 800) && (millis() - smsWaitStart) < 10000UL) {
+            delay(500);
+        }
+        sendAtWait("AT+CGNSSPWR=0", "OK", 600);  // Ensure GNSS stays off to save 30-40 mA standby
+    } else {
+        sendAtWait("AT+CMGF=1", "OK", 600);
+    }
+    sendAtWait("AT+CFGRI=1", "OK", 600);         // Ensure RI pin (GPIO 13) pulses LOW on both calls & SMS
+#else
     sendAtWait("AT+CMGF=1", "OK", 600);          // SMS text mode
+#endif
     sendAtWait("AT+CNMI=2,1,0,0,0", "OK", 600);  // Store SMS to SIM + push +CMTI (survives ESP32 deep-sleep wake!)
     sendAtWait("AT+CSCLK=0", "OK", 600);         // Keep awake while active (CSCLK=1 enabled on sleep)
-    Serial.println("[GSM] SIM808 ready (Caller ID + deep-sleep-safe SMS enabled)");
+    Serial.println("[GSM] Modem ready (Caller ID + deep-sleep-safe SMS enabled)");
     return true;
 }
 
-bool Sim808Client::sendAtWait(const char* cmd,
+bool ModemClient::sendAtWait(const char* cmd,
                               const char* expectedToken,
                               uint32_t timeoutMs,
                               String* outResp) {
@@ -111,7 +177,7 @@ bool Sim808Client::sendAtWait(const char* cmd,
     return false;
 }
 
-void Sim808Client::sendRawAt(const char* cmd, uint32_t timeoutMs) {
+void ModemClient::sendRawAt(const char* cmd, uint32_t timeoutMs) {
     String resp;
     Serial.printf("[GSM] >> %s\n", cmd);
     sendAtWait(cmd, "OK", timeoutMs, &resp);
@@ -123,7 +189,7 @@ void Sim808Client::sendRawAt(const char* cmd, uint32_t timeoutMs) {
     }
 }
 
-String Sim808Client::queryQuickHealth() {
+String ModemClient::queryQuickHealth() {
     String csq, cbc;
     sendAtWait("AT+CSQ", "OK", 800, &csq);
     sendAtWait("AT+CBC", "OK", 800, &cbc);
@@ -136,18 +202,22 @@ String Sim808Client::queryQuickHealth() {
     return csq + " | " + cbc;
 }
 
-void Sim808Client::printStatus() {
-    Serial.println("\n[GSM] --- SIM808 Status ---");
+void ModemClient::printStatus() {
+    Serial.println("\n[GSM] --- Cellular Modem Status ---");
     sendRawAt("AT", 600);
     sendRawAt("AT+CBC", 800);
     sendRawAt("AT+CSQ", 800);
     sendRawAt("AT+CREG?", 800);
+#if defined(HEHKUBUS_BOARD_TCALL_A7670)
+    sendRawAt("AT+CEREG?", 800);
+    sendRawAt("AT+CPSI?", 1000);
+#endif
     sendRawAt("AT+COPS?", 1000);
     sendRawAt("AT+CGATT?", 800);
-    Serial.println("[GSM] ---------------------");
+    Serial.println("[GSM] -----------------------------");
 }
 
-bool Sim808Client::sendSms(const char* number, const char* message) {
+bool ModemClient::sendSms(const char* number, const char* message) {
     Serial.printf("\n[GSM] Sending SMS to %s: \"%s\"\n", number, message);
 
     if (!sendAtWait("AT+CMGF=1", "OK", 800)) {
@@ -188,9 +258,11 @@ bool Sim808Client::sendSms(const char* number, const char* message) {
     return false;
 }
 
-bool Sim808Client::openPpp(int8_t* outRssi) {
+bool ModemClient::openPpp(int8_t* outRssi) {
     setSleep(false);
+#if !defined(HEHKUBUS_BOARD_TCALL_A7670)
     sendAtWait("AT+CIPSHUT", "SHUT OK", 2000);
+#endif
     _serial.end();
     delay(100);
 
@@ -200,7 +272,12 @@ bool Sim808Client::openPpp(int8_t* outRssi) {
     PPP.setPins(_txPin, _rxPin, -1, -1, ESP_MODEM_FLOW_CONTROL_NONE);
 
     Serial.printf("[GSM] Starting PPPoS (APN: %s)...\n", _apn);
-    if (!PPP.begin(PPP_MODEM_SIM800, 0, config::SIM_BAUD)) {
+#if defined(HEHKUBUS_BOARD_TCALL_A7670)
+    constexpr ppp_modem_model_t kModemModel = PPP_MODEM_SIM7600;
+#else
+    constexpr ppp_modem_model_t kModemModel = PPP_MODEM_SIM800;
+#endif
+    if (!PPP.begin(kModemModel, config::SIM_UART_NUM, config::SIM_BAUD)) {
         Serial.println("[GSM] PPP.begin() failed!");
         begin();
         return false;
@@ -244,7 +321,7 @@ bool Sim808Client::openPpp(int8_t* outRssi) {
     return true;
 }
 
-void Sim808Client::closePpp() {
+void ModemClient::closePpp() {
     Serial.println("[GSM] Closing PPP and returning to AT mode (Call/SMS ready)...");
     PPP.mode(ESP_MODEM_MODE_COMMAND);
     PPP.end();
@@ -252,7 +329,7 @@ void Sim808Client::closePpp() {
     begin();
 }
 
-bool Sim808Client::testInternet() {
+bool ModemClient::testInternet() {
     Serial.printf("\n[GSM] === Testing 2G/GPRS Internet via PPPoS (APN: %s) ===\n", _apn);
     if (!openPpp()) {
         Serial.println("[GSM] === PPPoS HTTPS Test FAILED ===");
@@ -289,7 +366,7 @@ bool Sim808Client::testInternet() {
     return httpsOk;
 }
 
-void Sim808Client::handleIncomingSms(const String& sender, const String& body) {
+void ModemClient::handleIncomingSms(const String& sender, const String& body) {
     Serial.printf("\n[GSM] Incoming SMS from %s: \"%s\"\n", sender.c_str(), body.c_str());
 
     if (!modem::phoneNumbersMatch(sender.c_str(), _allowedPhone)) {
@@ -308,7 +385,7 @@ void Sim808Client::handleIncomingSms(const String& sender, const String& body) {
     }
 }
 
-bool Sim808Client::checkRingingCall() {
+bool ModemClient::checkRingingCall() {
     String resp;
     if (!sendAtWait("AT+CLCC", "OK", 1500, &resp)) {
         return false;
@@ -335,14 +412,20 @@ bool Sim808Client::checkRingingCall() {
     Serial.printf("[GSM] Ringing call from %s -> %s\n",
                   num.c_str(),
                   allowed ? "WHITELISTED! Hanging up (0 EUR)!" : "REJECTED! Hanging up.");
+#if defined(HEHKUBUS_BOARD_TCALL_A7670)
+    if (!sendAtWait("AT+CHUP", "OK", 1500)) {
+        sendAtWait("ATH", "OK", 1500);
+    }
+#else
     sendAtWait("ATH", "OK", 1500);
+#endif
     if (allowed && _onCall != nullptr) {
         _onCall(num.c_str());
     }
     return true;
 }
 
-void Sim808Client::checkUnreadSms() {
+void ModemClient::checkUnreadSms() {
     String resp;
     if (!sendAtWait("AT+CMGL=\"REC UNREAD\"", "OK", 3000, &resp)) {
         return;
@@ -400,7 +483,7 @@ void Sim808Client::checkUnreadSms() {
     }
 }
 
-void Sim808Client::handleLine(const String& rawLine) {
+void ModemClient::handleLine(const String& rawLine) {
     String line = rawLine;
     line.trim();
     if (line.length() == 0) {
@@ -422,7 +505,14 @@ void Sim808Client::handleLine(const String& rawLine) {
         Serial.printf("[GSM] Incoming call from %s -> %s\n",
                       num,
                       allowed ? "WHITELISTED! Hanging up (0 EUR)!" : "REJECTED! Hanging up.");
+#if defined(HEHKUBUS_BOARD_TCALL_A7670)
+        // AT+CHUP reliably rejects incoming calls on both 4G VoLTE and 2G GSM on A7670E
+        if (!sendAtWait("AT+CHUP", "OK", 1500)) {
+            sendAtWait("ATH", "OK", 1500);
+        }
+#else
         sendAtWait("ATH", "OK", 1500);
+#endif
         if (allowed && _onCall != nullptr) {
             _onCall(num);
         }
@@ -441,7 +531,7 @@ void Sim808Client::handleLine(const String& rawLine) {
     }
 }
 
-void Sim808Client::poll() {
+void ModemClient::poll() {
     while (_serial.available() > 0) {
         const char c = static_cast<char>(_serial.read());
         if (c == '\n') {

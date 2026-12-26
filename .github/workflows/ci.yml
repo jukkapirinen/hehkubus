@@ -164,7 +164,7 @@ jobs:
       - name: Run native unit & simulated controller tests
         run: pio test -e native
 
-      - name: Build ESP32-C3 and ESP32-S2 Mini firmware + OTA manifests
+      - name: Build ESP32-C3, ESP32-S2 Mini, and T-Call-A7670 firmware + OTA manifests
         run: |
           BASE_VER="$(tr -d '[:space:]' < VERSION)"
           SHORT_SHA="${GITHUB_SHA::7}"
@@ -179,10 +179,10 @@ jobs:
             FW_VER="${BASE_VER}-test.${SHORT_SHA}"
           fi
           echo "Building HehkuBus ${FW_VER} (channel=${CHANNEL})..."
-          PLATFORMIO_BUILD_FLAGS="-D HEHKUBUS_FW_VERSION=\\\"${FW_VER}\\\"" pio run -e esp32-c3 -e esp32-s2-mini
+          PLATFORMIO_BUILD_FLAGS="-D HEHKUBUS_FW_VERSION=\\\"${FW_VER}\\\"" pio run -e esp32-c3 -e esp32-s2-mini -e t-call-a7670
           mkdir -p dist
           BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/ota"
-          for BOARD in esp32-c3 esp32-s2-mini; do
+          for BOARD in esp32-c3 esp32-s2-mini t-call-a7670; do
             OUT="dist/hehkubus-${CHANNEL}-${BOARD}.bin"
             cp ".pio/build/${BOARD}/firmware.bin" "$OUT"
             SHA=$(sha256sum "$OUT" | awk '{print $1}')

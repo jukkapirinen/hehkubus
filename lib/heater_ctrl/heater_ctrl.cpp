@@ -54,9 +54,33 @@ ha::Telemetry HeaterController::collectTelemetry(const char* wakeReason) {
     return t;
 }
 
+bool HeaterController::isHeaterAlreadyRunning(const ha::Telemetry& t) {
+    if (t.flame) {
+        return true;
+    }
+    switch (t.opState) {
+        case 0x05:  // Combustion (part load)
+        case 0x06:  // Combustion (full load) / T91 Pin 3 active
+        case 0x07:  // Fuel supply
+        case 0x1F:  // Controlled operation
+        case 0x21:  // Soft start
+        case 0x24:  // Start
+        case 0x25:  // Stabilization
+        case 0x26:  // Start ramp
+        case 0x2E:  // Glowing
+        case 0x34:  // Ignition
+        case 0x5F:  // Combustion process
+        case 0x62:  // Ramp full load
+            return true;
+        default:
+            return false;
+    }
+}
+
 void HeaterController::beginHeating(uint8_t minutes, uint32_t nowMs) {
     _targetMinutes = (minutes >= 1 && minutes <= 60) ? minutes : _cfg.defaultHeatMin;
     _heatingActive = true;
+    _externalSession = false;
     _heatStartMs = nowMs;
     _lastKeepAliveMs = nowMs;
     _lastHaPollMs = nowMs;
@@ -68,8 +92,23 @@ void HeaterController::beginHeating(uint8_t minutes, uint32_t nowMs) {
     _wbus.startParkingHeat(_targetMinutes);
 }
 
+void HeaterController::adoptExternalHeating(uint8_t minutes, uint32_t nowMs) {
+    // Heater is already running (started by car timer, dash button, or T91 fob):
+    // skip sending a duplicate start command/pulse and monitor until it finishes (or HA stops it).
+    _targetMinutes = (minutes >= 1 && minutes <= 60) ? minutes : _cfg.defaultHeatMin;
+    _heatingActive = true;
+    _externalSession = true;
+    _heatStartMs = nowMs;
+    _lastKeepAliveMs = nowMs;
+    _lastHaPollMs = nowMs;
+    _consecutiveStopReads = 0;
+    _led.setHeatLed(true);
+    _wbus.setTransceiverActive(true);
+}
+
 void HeaterController::endHeating(bool sendStopFrame) {
     _heatingActive = false;
+    _externalSession = false;
     _consecutiveStopReads = 0;
     _led.setHeatLed(false);
 
@@ -89,7 +128,11 @@ void HeaterController::pollHaAndAct(const char* wakeReason, uint32_t nowMs) {
     _nextSleepSec = reply.sleepSec;
 
     if (reply.cmd == ha::Command::Start && !_heatingActive) {
-        beginHeating(reply.durationMin, nowMs);
+        if (isHeaterAlreadyRunning(t)) {
+            adoptExternalHeating(reply.durationMin, nowMs);
+        } else {
+            beginHeating(reply.durationMin, nowMs);
+        }
         _ha.pushTelemetry(collectTelemetry("state_change"));
     } else if (reply.cmd == ha::Command::Stop && _heatingActive) {
         endHeating(true);
@@ -109,13 +152,20 @@ void HeaterController::onWhitelistedSms(const char* sender,
     char reply[144] = {0};
 
     switch (cmd.action) {
-        case modem::SmsAction::Start:
-            beginHeating(cmd.durationMin, nowMs);
-            snprintf(reply, sizeof(reply), "HehkuBus: Heating STARTED (%u min)",
-                     static_cast<unsigned>(_targetMinutes));
+        case modem::SmsAction::Start: {
+            const ha::Telemetry pre = collectTelemetry("sms");
+            if (!_heatingActive && isHeaterAlreadyRunning(pre)) {
+                adoptExternalHeating(cmd.durationMin, nowMs);
+                snprintf(reply, sizeof(reply), "HehkuBus: Already running (monitoring)");
+            } else {
+                beginHeating(cmd.durationMin, nowMs);
+                snprintf(reply, sizeof(reply), "HehkuBus: Heating STARTED (%u min)",
+                         static_cast<unsigned>(_targetMinutes));
+            }
             _sms.sendSms(sender, reply);
             _ha.pushTelemetry(collectTelemetry("sms"));
             return;
+        }
 
         case modem::SmsAction::Stop:
             endHeating(true);
@@ -181,9 +231,9 @@ void HeaterController::tick(uint32_t nowMs) {
         return;
     }
 
-    // 1. Auto-stop when requested duration elapses
+    // 1. Auto-stop when requested duration elapses (adopted external sessions stop monitoring without forcing stop)
     if ((nowMs - _heatStartMs) >= (static_cast<uint32_t>(_targetMinutes) * 60000UL)) {
-        endHeating(true);
+        endHeating(!_externalSession);
         _ha.pushTelemetry(collectTelemetry("timer_done"));
         return;
     }
@@ -202,7 +252,8 @@ void HeaterController::tick(uint32_t nowMs) {
         _lastKeepAliveMs = nowMs;
 
         uint8_t st = 0;
-        if ((nowMs - _heatStartMs) >= _cfg.extStopGraceMs && _wbus.readOpState(&st)) {
+        const bool pastGrace = _externalSession || ((nowMs - _heatStartMs) >= _cfg.extStopGraceMs);
+        if (pastGrace && _wbus.readOpState(&st)) {
             if (ha::isHeaterStoppedOrFault(st)) {
                 ++_consecutiveStopReads;
                 if (_consecutiveStopReads >= 2) {
@@ -215,7 +266,9 @@ void HeaterController::tick(uint32_t nowMs) {
             }
         }
 
-        _wbus.sendKeepAlive();
+        if (!_externalSession) {
+            _wbus.sendKeepAlive();
+        }
     }
 }
 

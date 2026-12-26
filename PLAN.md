@@ -39,6 +39,7 @@ Remote control and telemetry for a factory-installed **Webasto Thermo Top V / VE
 Mounting inside the cabin **above the radio** (in the upper dash storage container) protects the electronics from engine-bay condensation/road salt, puts constant `+12V` (`Terminal 30`) directly below at the Quadlock harness, and gives much better Wi-Fi/2G signal than low behind the glovebox.
 
 ### 3D-Printed Enclosure Design (Vibration-Proof for Perfboard Assembly)
+- Parametric OpenSCAD enclosures, ready-to-print `.stl` editions, component measurements, and interactive T91 perfboard layouts are maintained in the companion [**hehkubus-hardware**](https://github.com/jukkapirinen/hehkubus-hardware/) repository ([Interactive 3D Explorer](https://jukkapirinen.github.io/hehkubus-hardware/)).
 
 - **Filament:** **PETG** (or **ABS/ASA**) — do **not** use PLA (softens at ~55–60 °C inside a summer car dashboard).
 - **2-Bay Tray + Screw-Down Lid (forgiving of overhangs & JST pigtails):**
@@ -125,7 +126,7 @@ The `ESP32-C3` spends most of its time in deep sleep (`~40 µA`), while the `SIM
     - Verified **`AUTO_DEEP_SLEEP = true`** (30s cold-boot USB grace window), **`GPIO 5` RTC deep-sleep wake** on live Call/SMS, and **`AT+CSCLK=0` (`GPIO 3` LOW)** full-system standby draw (**`0.015A / 0.210W @ 14V`** on the soldered perfboard).
 - **Phase 3: GitHub CI, Cabin Wiring, Power & Final Assembly — ✅ DONE**
     - Published clean repository (`AGENTS.md`, `README.md`, `PLAN.md`, Gitleaks + custom PII secret-check CI, `include/secrets.h` gitignored) passing all 5 native unit & simulated controller test suites (`pio test -e native`), `pytest`, and `esp32-c3` + `esp32-s2-mini` builds.
-    - Built PETG 2-bay 3D-printed enclosure (`enclosure/`), wired 2-rail power + `T2.5A` fuse + Pin 2 W-Bus in the 2011 VW Caddy, and verified live car operation.
+    - Built PETG 2-bay 3D-printed enclosure (moved to [hehkubus-hardware](https://github.com/jukkapirinen/hehkubus-hardware/)), wired 2-rail power + `T2.5A` fuse + Pin 2 W-Bus in the 2011 VW Caddy, and verified live car operation.
 - **Phase 4: Persistent Configuration (NVS), Setup Portal & GitHub OTA Updates — ✅ DONE**
     - **Persistent NVS Settings (`Preferences`):** Stores `device_id`, Wi-Fi, Home Assistant URL/token/webhook, comma-separated allowed phone(s), APN, `heat_min`, `wbus_mode` (`diag` `0xF4` / `telestart` `0x24`), `ota_channel` (`main` / `test`), and `ota_url` in NVS — auto-seeded from `secrets.h` on first boot so CI-built OTA updates never wipe credentials.
     - **Configuration Interfaces:** On-demand `HehkuBus-Setup` Wi-Fi AP web portal (`http://192.168.4.1`, opened via `RST` + hold `BOOT` `GPIO 9` 3s, `GPIO 4` 3s, or serial `portal`) with password Show toggles, `hehkubus-config.json` export/import, local `.bin` upload, and VCDS `0031012` / `02245` guidance.

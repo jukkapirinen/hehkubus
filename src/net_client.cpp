@@ -6,15 +6,15 @@
 #include <WiFi.h>
 
 #include "config.h"
-#include "sim808_client.h"
+#include "modem_client.h"
 
-NetClient::NetClient(Sim808Client& sim808,
+NetClient::NetClient(ModemClient& modem,
                      const char* wifiSsid,
                      const char* wifiPass,
                      const char* haUrl,
                      const char* haBearerToken,
                      const char* haWebhookId)
-    : _sim808(sim808),
+    : _modem(modem),
       _wifiSsid(wifiSsid),
       _wifiPass(wifiPass),
       _haUrl(haUrl),
@@ -203,14 +203,14 @@ bool NetClient::pushTelemetry(const ha::Telemetry& baseTelemetry) {
     }
 
     int8_t cellRssi = 0;
-    if (!_sim808.openPpp(&cellRssi)) {
+    if (!_modem.openPpp(&cellRssi)) {
         return false;
     }
     ha::Telemetry t = baseTelemetry;
     t.netType = "gprs";
     t.rssi = cellRssi;
     const bool ok = postTelemetryHttps(t, nullptr);
-    _sim808.closePpp();
+    _modem.closePpp();
     return ok;
 }
 
@@ -239,7 +239,7 @@ bool NetClient::pollHomeAssistant(const ha::Telemetry& baseTelemetry,
 
     // 2. Fallback to SIM808 2G PPPoS (native ESP32 TLS 1.2/1.3)
     int8_t cellRssi = 0;
-    if (!_sim808.openPpp(&cellRssi)) {
+    if (!_modem.openPpp(&cellRssi)) {
         Serial.println("[NET] 2G PPPoS fallback failed to connect");
         return false;
     }
@@ -248,7 +248,7 @@ bool NetClient::pollHomeAssistant(const ha::Telemetry& baseTelemetry,
     t.netType = "gprs";
     t.rssi = cellRssi;
     const bool ok = postTelemetryHttps(t, &outReply);
-    _sim808.closePpp();
+    _modem.closePpp();
 
     if (ok && outNetUsed != nullptr) {
         *outNetUsed = "gprs";
