@@ -72,7 +72,10 @@ public:
     ha::Telemetry collectTelemetry(const char* wakeReason);
 
     void beginHeating(uint8_t minutes, uint32_t nowMs);
+    void adoptExternalHeating(uint8_t minutes, uint32_t nowMs);
     void endHeating(bool sendStopFrame);
+
+    static bool isHeaterAlreadyRunning(const ha::Telemetry& t);
 
     void pollHaAndAct(const char* wakeReason, uint32_t nowMs);
     void onWhitelistedCall(uint32_t nowMs);
@@ -82,6 +85,7 @@ public:
     void tick(uint32_t nowMs);
 
     bool isHeating() const { return _heatingActive; }
+    bool isExternalSession() const { return _externalSession; }
     uint8_t targetMinutes() const { return _targetMinutes; }
     uint32_t nextSleepSec() const { return _nextSleepSec; }
 
@@ -93,6 +97,7 @@ private:
     Config _cfg;
 
     bool _heatingActive = false;
+    bool _externalSession = false;
     uint8_t _targetMinutes = 30;
     uint32_t _heatStartMs = 0;
     uint32_t _lastKeepAliveMs = 0;

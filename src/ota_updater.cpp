@@ -26,7 +26,9 @@ void markBootValid() {
 }
 
 const char* targetBoardName() {
-#if defined(ARDUINO_LOLIN_S2_MINI)
+#if defined(HEHKUBUS_BOARD_TCALL_A7670)
+    return "t-call-a7670";
+#elif defined(ARDUINO_LOLIN_S2_MINI)
     return "esp32-s2-mini";
 #else
     return "esp32-c3";

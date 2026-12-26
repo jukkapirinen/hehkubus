@@ -25,8 +25,8 @@ struct FakeWbus : public ctrl::IWbus {
 
     int16_t coolantC = 18;
     uint16_t battMv = 12600;
-    bool flame = true;
-    uint8_t opState = 0x02;  // Burn
+    bool flame = false;
+    uint8_t opState = 0x04;  // Off
 
     Event log[64] = {};
     int logLen = 0;
@@ -40,13 +40,15 @@ struct FakeWbus : public ctrl::IWbus {
     bool startParkingHeat(uint8_t minutes) override {
         ++startCalls;
         lastStartMinutes = minutes;
-        opState = 0x02;  // Burn
+        flame = true;
+        opState = 0x06;  // Combustion (full load)
         record(Event::WbusStart);
         return true;
     }
 
     bool stopHeater() override {
         ++stopCalls;
+        flame = false;
         opState = 0x13;  // Cooldown
         record(Event::WbusStop);
         return true;
@@ -306,6 +308,140 @@ void test_ha_ota_request_runs_only_when_idle() {
     TEST_ASSERT_TRUE(c.isHeating());
 }
 
+// Scenario 8: Heater is already running externally (car timer / fob / dash) when HA sends Start ->
+// must skip duplicate start command/pulse, adopt & monitor without keep-alives, and sync idle when done!
+void test_ha_start_when_already_running_adopts_without_duplicate_start() {
+    FakeWbus wbus;
+    FakeHa haClient;
+    FakeSms sms;
+    FakeLed led;
+    ctrl::HeaterController c(wbus, haClient, sms, led);
+
+    // Simulate heater already running (e.g. T91 Pin 3 = +12V -> synthetic 0x06, or W-Bus burning)
+    wbus.opState = 0x06;
+    wbus.flame = false;  // Works even without W-Bus flame byte (T91 analog)
+
+    haClient.nextReply.valid = true;
+    haClient.nextReply.cmd = ha::Command::Start;
+    haClient.nextReply.durationMin = 30;
+    haClient.nextReply.sleepSec = 600;
+
+    c.pollHaAndAct("timer", 1000);
+    TEST_ASSERT_TRUE(c.isHeating());
+    TEST_ASSERT_TRUE(c.isExternalSession());
+    TEST_ASSERT_TRUE(led.on);
+    TEST_ASSERT_EQUAL_INT(0, wbus.startCalls);   // Did NOT send duplicate start / toggle pulse!
+    TEST_ASSERT_TRUE(haClient.lastPushedHeating);
+
+    // Tick while still running -> must NOT send W-Bus keep-alives
+    c.tick(11000);
+    TEST_ASSERT_TRUE(c.isHeating());
+    TEST_ASSERT_EQUAL_INT(0, wbus.keepAliveCalls);
+
+    // Car timer/fob finishes -> Pin 3 drops / opState becomes 0x04 (Off)
+    wbus.opState = 0x04;
+    c.tick(21000);
+    TEST_ASSERT_TRUE(c.isHeating());  // 1/2 reads
+    c.tick(31000);
+    TEST_ASSERT_FALSE(c.isHeating());  // 2/2 reads -> cleanly synced idle to HA!
+    TEST_ASSERT_FALSE(c.isExternalSession());
+    TEST_ASSERT_EQUAL_INT(0, wbus.stopCalls);
+    TEST_ASSERT_FALSE(haClient.lastPushedHeating);
+    TEST_ASSERT_EQUAL_STRING("ext_stop", haClient.lastPushWake);
+}
+
+// Scenario 9: Adopted external session + user taps Heat OFF in HA -> explicitly stops heater & syncs idle
+void test_adopted_session_can_be_stopped_from_ha() {
+    FakeWbus wbus;
+    FakeHa haClient;
+    FakeSms sms;
+    FakeLed led;
+    ctrl::HeaterController c(wbus, haClient, sms, led);
+
+    wbus.opState = 0x06;
+    haClient.nextReply.valid = true;
+    haClient.nextReply.cmd = ha::Command::Start;
+    haClient.nextReply.durationMin = 30;
+    c.pollHaAndAct("timer", 1000);
+    TEST_ASSERT_TRUE(c.isExternalSession());
+    TEST_ASSERT_EQUAL_INT(0, wbus.startCalls);
+
+    haClient.nextReply.cmd = ha::Command::Stop;
+    c.tick(61000);
+    TEST_ASSERT_FALSE(c.isHeating());
+    TEST_ASSERT_FALSE(c.isExternalSession());
+    TEST_ASSERT_EQUAL_INT(1, wbus.stopCalls);
+    TEST_ASSERT_FALSE(haClient.lastPushedHeating);
+    TEST_ASSERT_EQUAL_STRING("state_change", haClient.lastPushWake);
+}
+
+// Scenario 10: Adopted external session reaches monitoring duration ceiling -> stops monitoring
+// WITHOUT sending stopHeater() so the car's own timer is not cut off prematurely.
+void test_adopted_session_timeout_does_not_force_stop() {
+    FakeWbus wbus;
+    FakeHa haClient;
+    FakeSms sms;
+    FakeLed led;
+    ctrl::HeaterController c(wbus, haClient, sms, led);
+
+    wbus.opState = 0x06;
+    haClient.nextReply.valid = true;
+    haClient.nextReply.cmd = ha::Command::Start;
+    haClient.nextReply.durationMin = 10;
+    c.pollHaAndAct("timer", 0);
+    TEST_ASSERT_TRUE(c.isExternalSession());
+
+    c.tick(10UL * 60000UL);
+    TEST_ASSERT_FALSE(c.isHeating());
+    TEST_ASSERT_FALSE(c.isExternalSession());
+    TEST_ASSERT_EQUAL_INT(0, wbus.stopCalls);
+    TEST_ASSERT_FALSE(haClient.lastPushedHeating);
+    TEST_ASSERT_EQUAL_STRING("timer_done", haClient.lastPushWake);
+}
+
+// Scenario 11: SMS Start while already running -> skips duplicate start, adopts, replies "Already running"
+void test_sms_start_when_already_running_adopts() {
+    FakeWbus wbus;
+    FakeHa haClient;
+    FakeSms sms;
+    FakeLed led;
+    ctrl::HeaterController c(wbus, haClient, sms, led);
+
+    wbus.opState = 0x06;
+    const auto cmd = modem::parseSmsCommand("1");
+    c.onWhitelistedSms("+358501234567", cmd, 5000);
+
+    TEST_ASSERT_TRUE(c.isHeating());
+    TEST_ASSERT_TRUE(c.isExternalSession());
+    TEST_ASSERT_EQUAL_INT(0, wbus.startCalls);
+    TEST_ASSERT_EQUAL_INT(1, sms.sentCount);
+    TEST_ASSERT_NOT_NULL(strstr(sms.lastMsg, "Already running"));
+    TEST_ASSERT_TRUE(haClient.lastPushedHeating);
+}
+
+// Scenario 12 (Option B): Passive idle check-in (HA cmd == None) while heater is already running ->
+// stays quiet (does NOT flip HA Heat switch ON or adopt session).
+void test_passive_idle_checkin_does_not_adopt_external_heating() {
+    FakeWbus wbus;
+    FakeHa haClient;
+    FakeSms sms;
+    FakeLed led;
+    ctrl::HeaterController c(wbus, haClient, sms, led);
+
+    wbus.opState = 0x06;
+    wbus.flame = true;
+    haClient.nextReply.valid = true;
+    haClient.nextReply.cmd = ha::Command::None;
+    haClient.nextReply.sleepSec = 3600;
+
+    c.pollHaAndAct("timer", 1000);
+    TEST_ASSERT_FALSE(c.isHeating());
+    TEST_ASSERT_FALSE(c.isExternalSession());
+    TEST_ASSERT_EQUAL_INT(0, wbus.startCalls);
+    TEST_ASSERT_EQUAL_INT(0, wbus.stopCalls);
+    TEST_ASSERT_EQUAL_INT(0, haClient.pushCalls);
+}
+
 }  // namespace
 
 int main(int, char**) {
@@ -317,5 +453,10 @@ int main(int, char**) {
     RUN_TEST(test_call_while_heating_immediately_stops_when_ha_off);
     RUN_TEST(test_duration_elapsed_auto_stops_heater);
     RUN_TEST(test_ha_ota_request_runs_only_when_idle);
+    RUN_TEST(test_ha_start_when_already_running_adopts_without_duplicate_start);
+    RUN_TEST(test_adopted_session_can_be_stopped_from_ha);
+    RUN_TEST(test_adopted_session_timeout_does_not_force_stop);
+    RUN_TEST(test_sms_start_when_already_running_adopts);
+    RUN_TEST(test_passive_idle_checkin_does_not_adopt_external_heating);
     return UNITY_END();
 }

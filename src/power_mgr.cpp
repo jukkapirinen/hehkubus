@@ -14,6 +14,9 @@ const char* wakeReasonName() {
         case ESP_SLEEP_WAKEUP_TIMER:
             return "timer";
         case ESP_SLEEP_WAKEUP_GPIO:
+#if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3)
+        case ESP_SLEEP_WAKEUP_EXT0:
+#endif
             return "gpio";
         default:
             return "boot";
@@ -45,10 +48,19 @@ void enterDeepSleep(uint32_t sleepSec, int wakeGpio) {
         Serial.printf("[PWR] Entering deep sleep for %us (timer wake only)...\n",
                       static_cast<unsigned>(sleepSec));
     }
-#elif defined(ESP_SLEEP_WAKEUP_EXT0)
+#elif defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3)
     if (wakeGpio >= 0 && rtc_gpio_is_valid_gpio(static_cast<gpio_num_t>(wakeGpio))) {
+        const gpio_num_t wg = static_cast<gpio_num_t>(wakeGpio);
         pinMode(wakeGpio, INPUT_PULLUP);
-        esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(wakeGpio), 0);
+        // Wait briefly for an active-LOW RI pulse (call/SMS) to release before arming EXT0,
+        // avoiding an immediate wake loop right after hanging up a call or receiving an SMS.
+        const uint32_t waitStart = millis();
+        while (digitalRead(wakeGpio) == LOW && (millis() - waitStart) < 3000UL) {
+            delay(50);
+        }
+        rtc_gpio_pullup_en(wg);
+        rtc_gpio_pulldown_dis(wg);
+        esp_sleep_enable_ext0_wakeup(wg, 0);
         Serial.printf("[PWR] Entering deep sleep for %us (timer + EXT0 GPIO %d LOW wake)...\n",
                       static_cast<unsigned>(sleepSec),
                       wakeGpio);

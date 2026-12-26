@@ -4,11 +4,11 @@
 
 #include "ha_proto.h"
 
-class Sim808Client;
+class ModemClient;
 
 class NetClient {
 public:
-    NetClient(Sim808Client& sim808,
+    NetClient(ModemClient& modem,
               const char* wifiSsid,
               const char* wifiPass,
               const char* haUrl,
@@ -52,7 +52,7 @@ private:
     void disconnectWifi();
     bool postTelemetryHttps(const ha::Telemetry& telemetry, ha::Reply* outReply);
 
-    Sim808Client& _sim808;
+    ModemClient& _modem;
     const char* _wifiSsid;
     const char* _wifiPass;
     const char* _haUrl;

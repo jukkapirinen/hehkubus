@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <driver/gpio.h>
 
 #include "config.h"
 #include "config_store.h"
@@ -12,7 +13,8 @@
 #include "net_client.h"
 #include "ota_updater.h"
 #include "power_mgr.h"
-#include "sim808_client.h"
+#include "modem_client.h"
+#include "t91_analog.h"
 #include "wbus_proto.h"
 #include "wbus_transport.h"
 
@@ -21,8 +23,8 @@ namespace {
 ConfigStore configStore;
 RuntimeConfig runtimeCfg;
 
-HardwareSerial SimSerial(0);
-Sim808Client sim808(SimSerial,
+HardwareSerial SimSerial(config::SIM_UART_NUM);
+ModemClient sim808(SimSerial,
                     config::PIN_SIM_TX,
                     config::PIN_SIM_RX,
                     config::PIN_SIM_SLEEP,
@@ -36,19 +38,100 @@ NetClient netClient(sim808,
                     secrets::HA_BEARER_TOKEN,
                     secrets::HA_WEBHOOK_ID);
 
-HardwareSerial WBusSerial(1);
+HardwareSerial WBusSerial(config::WBUS_UART_NUM);
 WBusTransport wbusBus(WBusSerial,
                       config::PIN_WBUS_TX,
                       config::PIN_WBUS_RX,
                       config::PIN_WBUS_SLP);
 
+bool t91AnalogEnabled = false;
+t91::AnalogTriggerLogic t91Logic(t91::TriggerMode::Hold, 500);
+
+bool isT91AnalogMode(const String& mode) {
+    return mode == "t91_analog_hold" || mode == "t91_analog_pulse";
+}
+
+bool readT91StatusActive() {
+    // LTV-817-C #2 pulls PIN_T91_STATUS LOW when T91 Pin 3 outputs +12V (heater running)
+    return digitalRead(config::PIN_T91_STATUS) == LOW;
+}
+
+void writeT91Output(bool high) {
+    const gpio_num_t gpio = static_cast<gpio_num_t>(config::PIN_T91_OUT);
+    gpio_hold_dis(gpio);
+    pinMode(config::PIN_T91_OUT, OUTPUT);
+    digitalWrite(config::PIN_T91_OUT, high ? HIGH : LOW);
+}
+
+void holdT91OutputLowForSleep() {
+    // Only hold PIN_T91_OUT LOW if it is dedicated (not shared with W-Bus TX) OR T91 analog mode is active
+    if (config::PIN_T91_OUT != config::PIN_WBUS_TX || t91AnalogEnabled) {
+        writeT91Output(false);
+        gpio_hold_en(static_cast<gpio_num_t>(config::PIN_T91_OUT));
+    }
+}
+
+void applyHeaterControlMode(const String& mode) {
+    t91AnalogEnabled = isT91AnalogMode(mode);
+    if (t91AnalogEnabled) {
+        t91Logic.setMode(mode == "t91_analog_pulse" ? t91::TriggerMode::Pulse : t91::TriggerMode::Hold);
+        writeT91Output(false);
+        pinMode(config::PIN_T91_STATUS, INPUT_PULLUP);
+        // Keep a populated LINTTL3 transceiver asleep (~0 mA) on universal boards
+        wbusBus.setTransceiverActive(false);
+    } else {
+        // Keep dedicated T91 MOSFET output strictly LOW when running in W-Bus mode
+        if (config::PIN_T91_OUT != config::PIN_WBUS_TX) {
+            writeT91Output(false);
+        }
+        wbusBus.setTelestartMode(mode == "telestart");
+    }
+}
+
+void runPendingT91PulseIfAny() {
+    // Guarantee exact 500 ms pulse width in Pulse mode so a blocking HTTPS/4G push
+    // never stretches the pulse to several seconds and deep sleep never truncates it.
+    if (t91AnalogEnabled && t91Logic.mode() == t91::TriggerMode::Pulse && t91Logic.outputHigh()) {
+        writeT91Output(true);
+        delay(500);
+        t91Logic.tick(millis(), readT91StatusActive());
+        writeT91Output(t91Logic.outputHigh());
+    }
+}
+
 // Thin hardware adapters bridging HeaterController -> ESP32 peripherals
 class EspWbusAdapter : public ctrl::IWbus {
 public:
-    void setTransceiverActive(bool active) override { wbusBus.setTransceiverActive(active); }
-    void sendWakeBreak() override { wbusBus.sendWakeBreak(); }
+    void setTransceiverActive(bool active) override {
+        if (t91AnalogEnabled) {
+            if (!active) {
+                t91Logic.tick(millis(), readT91StatusActive());
+                writeT91Output(t91Logic.outputHigh());
+            }
+            return;
+        }
+        wbusBus.setTransceiverActive(active);
+    }
+
+    void sendWakeBreak() override {
+        if (t91AnalogEnabled) {
+            return;
+        }
+        wbusBus.sendWakeBreak();
+    }
 
     bool startParkingHeat(uint8_t minutes) override {
+        if (t91AnalogEnabled) {
+            const bool running = readT91StatusActive();
+            Serial.printf("\n[CTRL] >>> STARTING T91 ANALOG HEAT (%s, %u min, pin3=%s) <<<\n",
+                          t91Logic.mode() == t91::TriggerMode::Pulse ? "pulse" : "hold",
+                          static_cast<unsigned>(minutes),
+                          running ? "ON" : "OFF");
+            t91Logic.startHeating(millis(), running);
+            writeT91Output(t91Logic.outputHigh());
+            runPendingT91PulseIfAny();
+            return true;
+        }
         Serial.printf("\n[CTRL] >>> STARTING PARKING HEAT (%u min) <<<\n", static_cast<unsigned>(minutes));
         wbus::Frame reply;
         const bool ok = wbusBus.startParkingHeat(minutes, reply);
@@ -62,6 +145,16 @@ public:
     }
 
     bool stopHeater() override {
+        if (t91AnalogEnabled) {
+            const bool running = readT91StatusActive();
+            Serial.printf("\n[CTRL] >>> STOPPING T91 ANALOG HEAT (%s, pin3=%s) <<<\n",
+                          t91Logic.mode() == t91::TriggerMode::Pulse ? "pulse" : "hold",
+                          running ? "ON" : "OFF");
+            t91Logic.stopHeating(millis(), running);
+            writeT91Output(t91Logic.outputHigh());
+            runPendingT91PulseIfAny();
+            return true;
+        }
         Serial.println("\n[CTRL] >>> STOPPING HEATER (0x10) <<<");
         wbus::Frame reply;
         const bool ok = wbusBus.stopHeater(reply);
@@ -72,11 +165,19 @@ public:
     }
 
     bool sendKeepAlive() override {
+        if (t91AnalogEnabled) {
+            t91Logic.tick(millis(), readT91StatusActive());
+            writeT91Output(t91Logic.outputHigh());
+            return true;
+        }
         wbus::Frame reply;
         return wbusBus.sendKeepAlive(reply);
     }
 
     bool readBasicSensors(int16_t* outCoolantC, uint16_t* outBattMv, bool* outFlame) override {
+        if (t91AnalogEnabled) {
+            return false;  // No W-Bus coolant/voltage telemetry on T91 analog pins
+        }
         wbus::Frame reply;
         if (!wbusBus.readSensor(wbus::SENSOR_BASIC, reply)) {
             // Webasto ECU may be asleep on an idle check-in: send wake break and retry once
@@ -97,6 +198,14 @@ public:
     }
 
     bool readOpState(uint8_t* outOpState) override {
+        if (t91AnalogEnabled) {
+            const bool running = readT91StatusActive();
+            t91Logic.tick(millis(), running);
+            if (outOpState) {
+                *outOpState = t91Logic.syntheticOpState(running);
+            }
+            return true;
+        }
         wbus::Frame reply;
         if (!wbusBus.readSensor(wbus::SENSOR_OP_STATE, reply)) {
             return false;
@@ -114,6 +223,9 @@ public:
                     uint8_t* outCodes = nullptr,
                     uint8_t maxCodes = 0,
                     uint8_t* outCodesLen = nullptr) override {
+        if (t91AnalogEnabled) {
+            return false;
+        }
         wbus::Frame reply;
         if (!wbusBus.readErrors(reply)) {
             return false;
@@ -373,7 +485,7 @@ void handleSerialCommand(String cmd) {
                                     runtimeCfg.haUrl.c_str(), runtimeCfg.haBearerToken.c_str(),
                                     runtimeCfg.haWebhookId.c_str(), runtimeCfg.deviceId.c_str());
                 netClient.setWifiEnabled(runtimeCfg.wifiEnabled);
-                wbusBus.setTelestartMode(runtimeCfg.wbusMode == "telestart");
+                applyHeaterControlMode(runtimeCfg.wbusMode);
             } else {
                 Serial.printf("[CFG] Unknown key '%s' (type 'cfg' to see keys)\n", k.c_str());
             }
@@ -402,9 +514,10 @@ void handleSerialCommand(String cmd) {
             controller.endHeating(true);
         }
         wbusBus.setTransceiverActive(false);
+        holdT91OutputLowForSleep();
         sim808.setSleep(true);
         SimSerial.end();
-        power::enterDeepSleep(sec, config::PIN_SIM_RX);
+        power::enterDeepSleep(sec, config::PIN_SIM_WAKE);
     } else {
         Serial.printf("[CMD] Unknown command: '%s' (type 'help')\n", cmd.c_str());
     }
@@ -463,6 +576,11 @@ void setup() {
         delay(10);
     }
 
+    // Fail-safe: force dedicated T91 MOSFET output LOW immediately on boot
+    if (config::PIN_T91_OUT != config::PIN_WBUS_TX) {
+        writeT91Output(false);
+    }
+
     pinMode(config::PIN_STATUS_LED, OUTPUT);
     ledAdapter.setHeatLed(false);
     pinMode(config::PIN_TRIGGER, INPUT_PULLUP);
@@ -499,7 +617,9 @@ void setup() {
         }
     }
 
-    wbusBus.begin();
+    if (!t91AnalogEnabled) {
+        wbusBus.begin();
+    }
     sim808.setCallCallback(onWhitelistedCall);
     sim808.setSmsCallback(onWhitelistedSms);
     sim808.begin();
@@ -545,13 +665,19 @@ void loop() {
     pollTriggerPin();
     sim808.poll();
 
+    if (t91AnalogEnabled) {
+        t91Logic.tick(millis(), readT91StatusActive());
+        writeT91Output(t91Logic.outputHigh());
+    }
+
     if (controller.isHeating()) {
         controller.tick(millis());
     } else if (autoSleepActive && millis() >= wakeListenUntilMs) {
         wbusBus.setTransceiverActive(false);
+        holdT91OutputLowForSleep();
         sim808.setSleep(true);
         SimSerial.end();
-        power::enterDeepSleep(controller.nextSleepSec(), config::PIN_SIM_RX);
+        power::enterDeepSleep(controller.nextSleepSec(), config::PIN_SIM_WAKE);
     }
 
     delay(10);

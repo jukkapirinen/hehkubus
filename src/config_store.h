@@ -15,7 +15,7 @@ struct RuntimeConfig {
     String otaBaseUrl;
     String otaChannel;   // "main" or "test"
     String otaToken;     // Optional read-only Deploy/Access Token (blank for public)
-    String wbusMode;     // "diag" (0xF4, default, VW 0030012) or "telestart" (0x24, VW 0031012)
+    String wbusMode;     // "diag" | "telestart" | "t91_analog_hold" | "t91_analog_pulse"
     uint8_t defaultHeatMin = 30;
     bool wifiEnabled = true;
 };
